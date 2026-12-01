@@ -115,6 +115,54 @@ export const num = (v, d = 0) => {
 };
 
 /**
+ * Shrinks a picked photo before it is uploaded: the long side becomes at most [maxSide] px (never enlarged) and it is saved as a
+ * JPEG (a PNG with see-through parts stays a PNG), so the customers' phones download a small file (a phone-camera photo is
+ * several MB). Returns the new blob (check blob.type), or the original file untouched when the browser can't read it or the
+ * new one would not be smaller.
+ */
+export async function shrinkImage(file, maxSide = 1000, quality = 0.82) {
+  let url = "";
+  try {
+    url = URL.createObjectURL(file);
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = reject;
+      i.src = url;
+    });
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = c.getContext("2d");
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    // A picture with see-through parts (a cut-out PNG) must stay a PNG, or the see-through parts would turn white/black.
+    let hasAlpha = false;
+    if (/^image\/(png|webp|gif)$/.test(file.type || "")) {
+      const px = ctx.getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < px.length; i += 4) {
+        if (px[i] < 250) {
+          hasAlpha = true;
+          break;
+        }
+      }
+    }
+    if (!hasAlpha) {
+      ctx.globalCompositeOperation = "destination-over"; // white behind (nothing changes where it is solid anyway)
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+    }
+    const blob = await new Promise((resolve) => (hasAlpha ? c.toBlob(resolve, "image/png") : c.toBlob(resolve, "image/jpeg", quality)));
+    if (!blob) return file;
+    return scale < 1 || blob.size < file.size ? blob : file;
+  } catch (e) {
+    return file;
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+
+/**
  * A WhatsApp chat link for a customer's phone number (https://wa.me/<number>?text=...). A 10-digit number gets the India
  * code 91. Only digits ever go into the link, so a customer-written phone value can't inject anything. Returns "" if
  * there is no usable number.
