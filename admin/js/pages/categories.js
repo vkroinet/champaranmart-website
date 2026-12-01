@@ -1,7 +1,7 @@
 import {
   db, storage, collection, onSnapshot, doc, setDoc, deleteDoc, getDocs, query, where, limit, storageRef, uploadBytes, getDownloadURL, deleteObject
 } from "../fb.js";
-import { $, $$, esc, modal, confirmBox, toast, errMsg, busy } from "../ui.js";
+import { $, $$, esc, modal, confirmBox, toast, errMsg, busy, shrinkImage } from "../ui.js";
 
 const MAIN = "MAIN";
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : "c" + Date.now() + Math.random().toString(16).slice(2));
@@ -124,9 +124,14 @@ export function render(view) {
         try {
           let url = imageUrl;
           if (file) {
-            const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+            // A category tile is small on the phone, so the picture is shrunk first (long side 640 px, JPEG): the
+            // original photo can be several MB, which is what made the Home page's category boxes load so slowly.
+            const small = await shrinkImage(file, 640, 0.82);
+            const shrunk = small !== file;
+            const type = shrunk ? small.type || "image/jpeg" : file.type || "image/jpeg";
+            const ext = shrunk ? (type === "image/png" ? "png" : "jpg") : (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
             const ref = storageRef(storage, `categories/${uid()}.${ext}`);
-            await uploadBytes(ref, file, { contentType: file.type || "image/jpeg" });
+            await uploadBytes(ref, small, { contentType: type });
             url = await getDownloadURL(ref);
           }
           const ref = existing ? doc(db, "categories", c.id) : doc(collection(db, "categories"));

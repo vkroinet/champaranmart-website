@@ -1,15 +1,19 @@
 import {
   db, storage, collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, increment, query, orderBy, storageRef, uploadBytes, getDownloadURL, deleteObject
 } from "../fb.js";
-import { $, $$, esc, money, modal, confirmBox, toast, errMsg, busy, num, toDateInput, fromDateInput } from "../ui.js";
+import { $, $$, esc, money, modal, confirmBox, toast, errMsg, busy, num, toDateInput, fromDateInput, shrinkImage } from "../ui.js";
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : "v" + Date.now() + Math.random().toString(16).slice(2));
 const totalStock = (p) => (p.variants && p.variants.length ? p.variants.reduce((a, v) => a + (v.stock || 0), 0) : p.stock || 0);
 
-async function uploadImage(file) {
-  const ext = (file.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
+async function uploadImage(picked) {
+  // Shrunk first (long side 1000 px, JPEG): the original photo can be several MB and makes the app slow to show it.
+  const file = await shrinkImage(picked, 1000, 0.82);
+  const shrunk = file !== picked;
+  const type = shrunk ? file.type || "image/jpeg" : picked.type || "image/jpeg";
+  const ext = shrunk ? (type === "image/png" ? "png" : "jpg") : (picked.name.split(".").pop() || "jpg").toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
   const ref = storageRef(storage, `products/${uid()}.${ext}`);
-  await uploadBytes(ref, file, { contentType: file.type || "image/jpeg" });
+  await uploadBytes(ref, file, { contentType: type });
   return getDownloadURL(ref);
 }
 

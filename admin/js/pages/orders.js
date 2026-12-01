@@ -36,6 +36,110 @@ const handlingOf = (o) =>
 const payLabel = (o) =>
   o.paymentMethod === "UPI" ? (o.paymentStatus === "paid" ? "UPI paid" : "UPI") : "COD";
 
+// ---- Taking one item out of an order ("Item nahi hai") --------------------------------------------------------
+// Same rules and wording as the Android app (OrderRepository.removeItem / RemoveItemMessage.kt). The line leaves
+// order.items, the total shrinks by its price, the line is kept in order.removedItems with the reason and the message,
+// and for an order already paid online the amount is added to refundDue (the admin sends it from Razorpay, then marks it
+// done). The Cloud Function onOrderItemRemoved pushes the message to the customer and files it on their Notifications page.
+const REASONS = { out_of_stock: "Out of stock", not_fresh: "Not fresh today", price_changed: "Price changed" };
+const reasonLabel = (r) => REASONS[r] || REASONS.out_of_stock;
+const canChangeItems = (o) => (o.status === "placed" || o.status === "packed") && !isUnpaidOnline(o);
+const paidOnline = (o) => o.paymentMethod === "UPI" && o.paymentStatus === "paid";
+const rupee = (n) => {
+  const v = Math.round((Number(n) || 0) * 100) / 100;
+  return Number.isInteger(v) ? String(v) : v.toFixed(2);
+};
+
+/** The message drafted for the customer; the admin can edit it before sending. */
+function removeMessage(o, item, reason) {
+  const amount = (Number(item.price) || 0) * qtyOf(item);
+  const newTotal = Math.max(0, (Number(o.totalAmount) || 0) - amount);
+  const name = String(o.customerName || "").trim() || "ग्राहक";
+  const why =
+    reason === "not_fresh" ? "आज ताज़ा नहीं मिल पाया" : reason === "price_changed" ? "का रेट बदल गया है" : "अभी स्टॉक में नहीं है";
+  const msg = `नमस्ते ${name} जी, आपके ऑर्डर #${orderNo(o)} में "${item.name}" ${why}, इसलिए उसे हटा दिया गया है। बाकी सामान समय पर पहुँचेगा। नया कुल: ₹${rupee(newTotal)}। असुविधा के लिए खेद है।`;
+  return paidOnline(o) ? `${msg} ₹${rupee(amount)} आपके खाते में वापस भेज दिए जाएँगे।` : msg;
+}
+
+async function removeItem(o, index, line, reason, message) {
+  const ref = doc(db, "orders", o.id);
+  await runTransaction(db, async (tx) => {
+    const os = await tx.get(ref);
+    if (!os.exists()) throw new Error("Order not found.");
+    const order = os.data();
+    if (!canChangeItems(order)) throw new Error("This order can no longer be changed.");
+    const items = Array.isArray(order.items) ? order.items : [];
+    const cur = items[index];
+    if (!cur || cur.productId !== line.productId || (cur.variantId || "") !== (line.variantId || "")) {
+      throw new Error("This order was just changed. Please open it again.");
+    }
+    if (items.length <= 1) throw new Error("This is the last item. Cancel the order instead.");
+    const now = Date.now();
+    const amount = (Number(cur.price) || 0) * qtyOf(cur);
+    const removed = {
+      productId: cur.productId || "", name: cur.name || "", unit: cur.unit || "", price: Number(cur.price) || 0,
+      qty: qtyOf(cur), imageUrl: cur.imageUrl || "", variantId: cur.variantId || "", reason, message, removedAt: now
+    };
+    const upd = {
+      items: items.filter((_, i) => i !== index),
+      removedItems: [...(Array.isArray(order.removedItems) ? order.removedItems : []), removed],
+      totalAmount: Math.max(0, (Number(order.totalAmount) || 0) - amount),
+      updatedAt: now
+    };
+    if (paidOnline(order)) {
+      upd.refundDue = (Number(order.refundDue) || 0) + amount;
+      upd.refundStatus = "pending";
+    }
+    tx.update(ref, upd);
+  });
+}
+
+/** The pop-up: pick the reason, check or edit the message, send. */
+function openRemoveDialog(o, index, item) {
+  const m = modal({ title: "Remove item from order" });
+  const amount = (Number(item.price) || 0) * qtyOf(item);
+  m.body.innerHTML = `
+    <p><b>${esc(item.name)}</b> <span class="muted">${esc(item.unit)} · Qty ${qtyOf(item)}</span></p>
+    <div class="field"><label class="f">Reason</label>
+      ${Object.keys(REASONS)
+        .map(
+          (k, n) => `<label style="display:block;margin:4px 0"><input type="radio" name="rr" value="${k}" ${n === 0 ? "checked" : ""}> ${esc(REASONS[k])}</label>`
+        )
+        .join("")}</div>
+    <div class="field"><label class="f" for="rmsg">Message to customer (you can edit it)</label>
+      <textarea class="in" id="rmsg" rows="5"></textarea></div>
+    ${paidOnline(o) ? `<div class="hint" style="color:var(--err)">This order was paid online. ${esc(money(amount))} has to be refunded from Razorpay; the order will show "Refund pending" until you mark it done.</div>` : ""}`;
+  m.footer.innerHTML = `<button class="btn ghost" type="button" data-no>Cancel</button>
+    <button class="btn danger" type="button" data-go>Remove and notify</button>`;
+  const ta = $("#rmsg", m.body);
+  const reason = () => ($('input[name="rr"]:checked', m.body) || {}).value || "out_of_stock";
+  let drafted = removeMessage(o, item, reason());
+  ta.value = drafted;
+  // A new reason writes a fresh draft, unless the admin has already edited the text.
+  $$('input[name="rr"]', m.body).forEach((r) =>
+    r.addEventListener("change", () => {
+      if (ta.value === drafted) {
+        drafted = removeMessage(o, item, reason());
+        ta.value = drafted;
+      }
+    })
+  );
+  $("[data-no]", m.footer).onclick = () => m.close();
+  const go = $("[data-go]", m.footer);
+  go.onclick = () =>
+    busy(go, async () => {
+      const message = ta.value.trim();
+      if (!message) return toast("Please write a message for the customer.", "err");
+      try {
+        await removeItem(o, index, item, reason(), message);
+        toast("Item removed. The customer will get your message.");
+        m.close();
+      } catch (err) {
+        toast(errMsg(err), "err");
+      }
+    });
+}
+
 async function setStatus(o, status) {
   const now = Date.now();
   const updates = { status, updatedAt: now };
@@ -187,7 +291,7 @@ export function render(view) {
     if (agents) return agents;
     try {
       const s = await getDocs(query(collection(db, "users"), where("role", "==", "delivery")));
-      agents = s.docs.map((d) => ({ id: d.id, name: d.data().name || d.data().email || "Delivery" }));
+      agents = s.docs.map((d) => ({ id: d.id, name: d.data().name || d.data().email || "Delivery", phone: String(d.data().phone || "") }));
     } catch (e) {
       agents = [];
     }
@@ -202,6 +306,10 @@ export function render(view) {
     const pickup = o.deliveryType === "pickup";
     // An order the customer collects from the shop goes placed -> packed -> delivered (collected): no delivery boy.
     const next = pickup && o.status === "packed" ? "delivered" : NEXT[o.status];
+    // "Item nahi hai" buttons: only while the order can still change and more than one item is left.
+    const removable = canChangeItems(o) && (o.items || []).length > 1;
+    const removedList = Array.isArray(o.removedItems) ? o.removedItems : [];
+    const refundDue = Number(o.refundDue) || 0;
     detail.body.innerHTML = `
       <div class="steps"><span class="badge b-${esc(o.status)}">${esc(STATUS[o.status] || o.status)}</span>
         ${o.deliveryType === "express" ? '<span class="badge b-warn">Express</span>' : ""}
@@ -221,16 +329,45 @@ export function render(view) {
       </dl>
       <div class="items">${(o.items || [])
         .map(
-          (i) => `<div class="it">${i.imageUrl ? `<img class="thumb" src="${esc(i.imageUrl)}" alt="">` : '<div class="thumb ph"><i class="ti ti-photo"></i></div>'}
-          <div class="nm"><b>${esc(i.name)}</b><div class="s muted">${esc(i.unit)} · ${money(i.price)} x ${qtyOf(i)}</div></div><b>${money(Number(i.price) * qtyOf(i))}</b></div>`
+          (i, idx) => `<div class="it">${i.imageUrl ? `<img class="thumb" src="${esc(i.imageUrl)}" alt="">` : '<div class="thumb ph"><i class="ti ti-photo"></i></div>'}
+          <div class="nm"><b>${esc(i.name)}</b><div class="s muted">${esc(i.unit)} · ${money(i.price)} x ${qtyOf(i)}</div>${
+            removable ? `<button class="btn ghost sm" type="button" data-rm="${idx}" style="margin-top:6px;color:var(--err);border-color:var(--err)">Item nahi hai</button>` : ""
+          }</div><b>${money(Number(i.price) * qtyOf(i))}</b></div>`
         )
         .join("")}</div>
+      ${
+        canChangeItems(o) && (o.items || []).length === 1 && removedList.length
+          ? '<div class="hint" style="margin-top:6px">Only one item is left. To take it out, cancel the whole order.</div>'
+          : ""
+      }
+      ${
+        removedList.length
+          ? `<div class="items" style="margin-top:8px">${removedList
+              .map(
+                (r) => `<div class="it" style="opacity:.85"><div class="nm"><span style="text-decoration:line-through" class="muted">${esc(r.name)}</span>
+                <div class="s" style="color:var(--err)">Removed · ${esc(reasonLabel(r.reason))} · ${esc(r.unit)} · Qty ${qtyOf(r)}</div></div>
+                <span style="text-decoration:line-through" class="muted">${money(Number(r.price) * qtyOf(r))}</span></div>`
+              )
+              .join("")}</div>`
+          : ""
+      }
       <div class="bill">
         <div><span>Items</span><span>${money(itemsTotal(o))}</span></div>
         <div><span>Delivery fee</span><span>${money(o.deliveryFee)}</span></div>
         <div><span>Handling fee</span><span>${money(handlingOf(o))}</span></div>
         <div class="tot"><span>Total</span><span>${money(o.totalAmount)}</span></div>
       </div>
+      ${
+        refundDue > 0 && (o.refundStatus === "pending" || o.refundStatus === "done")
+          ? `<div style="margin-top:12px"><b style="color:${o.refundStatus === "pending" ? "var(--err)" : "var(--ok,#1F7A3D)"}">${
+              o.refundStatus === "pending"
+                ? `Refund pending: ${esc(money(refundDue))}. Send it from Razorpay, then mark it done.`
+                : `Refund of ${esc(money(refundDue))} sent to the customer`
+            }</b>${
+              o.refundStatus === "pending" ? '<div style="margin-top:8px"><button class="btn ghost" type="button" data-refund>Mark refund as done</button></div>' : ""
+            }</div>`
+          : ""
+      }
       ${
         o.status === "delivered" && typeof o.deliveryPhotoPath === "string" && o.deliveryPhotoPath.startsWith("deliveryProofs/")
           ? '<div class="field" style="margin-top:16px"><label class="f">Delivery photo</label><div id="dphoto" class="hint">Loading photo…</div></div>'
@@ -259,11 +396,29 @@ export function render(view) {
         .catch(() => {
           if (dp.isConnected) dp.textContent = "The delivery photo could not be loaded.";
         });
+    $$("[data-rm]", detail.body).forEach((b) => {
+      b.onclick = () => {
+        const idx = Number(b.dataset.rm);
+        const item = (o.items || [])[idx];
+        if (item) openRemoveDialog(o, idx, item);
+      };
+    });
+    const rf = $("[data-refund]", detail.body);
+    if (rf)
+      rf.onclick = async () => {
+        if (!(await confirmBox(`Tap Yes only after you have sent ${money(refundDue)} back from Razorpay. The customer will then see that it has been refunded.`, { okText: "Yes, sent", cancelText: "Not yet" }))) return;
+        try {
+          await updateDoc(doc(db, "orders", o.id), { refundStatus: "done", updatedAt: Date.now() });
+          toast("Marked as refunded");
+        } catch (err) {
+          toast(errMsg(err), "err");
+        }
+      };
     $("#agent", detail.body).onchange = async (e) => {
       const id = e.target.value;
       const a = ag.find((x) => x.id === id);
       try {
-        await updateDoc(doc(db, "orders", o.id), { deliveryAgentId: id, deliveryAgentName: a ? a.name : "" });
+        await updateDoc(doc(db, "orders", o.id), { deliveryAgentId: id, deliveryAgentName: a ? a.name : "", deliveryAgentPhone: a ? a.phone : "", assignedAt: Date.now() });
         toast("Delivery boy assigned");
       } catch (err) {
         toast(errMsg(err), "err");
