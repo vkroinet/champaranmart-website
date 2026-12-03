@@ -11,6 +11,15 @@ const STATUS = {
   delivered: "Delivered",
   cancelled: "Cancelled"
 };
+// The colour of each order status: [solid, soft]. Same colours as the Android app's order list.
+const STATUS_COLORS = {
+  placed: ["#2563EB", "#E8F0FE"],
+  packed: ["#B7791F", "#FFF4DB"],
+  out_for_delivery: ["#7C3AED", "#EFE8FD"],
+  delivered: ["#1F7A3D", "#E6F5EA"],
+  cancelled: ["#C7442F", "#FDECEA"]
+};
+const statusColor = (s) => STATUS_COLORS[s] || ["#6B6478", "#F6F4F9"];
 const NEXT = { placed: "packed", packed: "out_for_delivery", out_for_delivery: "delivered" };
 const NEXT_LABEL = { packed: "Mark as packed", out_for_delivery: "Send out for delivery", delivered: "Mark as delivered" };
 const TS_FIELD = { packed: "packedAt", out_for_delivery: "outForDeliveryAt", delivered: "deliveredAt" };
@@ -254,8 +263,15 @@ export function render(view) {
 
   function drawChips() {
     const c = counts();
+    // Every status has its own colour: a dot on the chip, and the whole chip in that colour when selected.
     $("#chips", view).innerHTML = [["all", "All"], ...Object.entries(STATUS)]
-      .map(([k, l]) => `<button type="button" class="chip ${filter === k ? "on" : ""}" data-f="${k}">${esc(l)}<small>${c[k] ?? 0}</small></button>`)
+      .map(([k, l]) => {
+        const on = filter === k;
+        const col = k === "all" ? ["#1D1B26", "#E7E3EE"] : statusColor(k);
+        const style = on ? `background:${col[0]};border-color:${col[0]};color:#fff` : `border-color:${col[1]};background:#fff;color:inherit`;
+        const dot = k === "all" ? "" : `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${on ? "#fff" : col[0]};margin-right:6px"></span>`;
+        return `<button type="button" class="chip ${on ? "on" : ""}" data-f="${k}" style="${style}">${dot}${esc(l)}<small>${c[k] ?? 0}</small></button>`;
+      })
       .join("");
   }
 
@@ -273,17 +289,27 @@ export function render(view) {
       list.innerHTML = `<div class="empty"><i class="ti ti-receipt-off"></i>No orders found.</div>`;
       return;
     }
+    // Style: the whole card has a soft background in its status colour, the status badge is solid in that colour, and small
+    // tags (Express, Pickup, UPI paid, Refund pending) sit next to the order number. Same colours as the app.
+    const tag = (text, fg, bg) =>
+      `<span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:7px;font-size:10.5px;font-weight:700;color:${fg};background:${bg};vertical-align:middle">${text}</span>`;
     list.innerHTML = rows
-      .map(
-        (o) => `<div class="row-card" data-id="${esc(o.id)}" tabindex="0" role="button">
-        <i class="ti ti-receipt-2" style="font-size:22px;color:var(--brand)"></i>
-        <div><div class="t">#${orderNo(o)} · ${esc(o.customerName || "Customer")}</div>
-          <div class="s">${(o.items || []).length} ${(o.items || []).length === 1 ? "item" : "items"} · ${esc(fmtDate(o.createdAt))}${o.deliveryType === "express" ? " · Express" : ""}${o.deliveryType === "pickup" ? " · Pickup" : ""}</div></div>
+      .map((o) => {
+        const col = statusColor(o.status);
+        const tags =
+          (o.deliveryType === "express" ? tag("Express", "#C2570C", "#FFE9D6") : "") +
+          (o.deliveryType === "pickup" ? tag("Pickup", "#475569", "#E8EDF3") : "") +
+          (paidOnline(o) ? tag("UPI paid", "#1F7A3D", "#E6F5EA") : "") +
+          (o.refundStatus === "pending" && Number(o.refundDue) > 0 ? tag("Refund pending", "#C7442F", "#FDECEA") : "");
+        return `<div class="row-card" data-id="${esc(o.id)}" tabindex="0" role="button" style="background:${col[1]};border-color:${col[0]}33">
+        <i class="ti ti-receipt-2" style="font-size:22px;color:${col[0]}"></i>
+        <div><div class="t">#${orderNo(o)} · ${esc(o.customerName || "Customer")}${tags}</div>
+          <div class="s">${(o.items || []).length} ${(o.items || []).length === 1 ? "item" : "items"} · ${esc(fmtDate(o.createdAt))}</div></div>
         <div class="r"><b>${money(o.totalAmount)}</b>
-          <span class="badge b-muted">${esc(payLabel(o))}</span>
-          <span class="badge b-${esc(o.status)}">${esc(STATUS[o.status] || o.status)}</span></div>
-      </div>`
-      )
+          ${paidOnline(o) ? "" : `<span class="badge b-muted">${esc(payLabel(o))}</span>`}
+          <span class="badge" style="background:${col[0]};color:#fff">${esc(STATUS[o.status] || o.status)}</span></div>
+      </div>`;
+      })
       .join("");
   }
 
