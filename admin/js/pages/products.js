@@ -1,5 +1,5 @@
 import {
-  db, storage, collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, increment, query, orderBy, storageRef, uploadBytes, getDownloadURL, deleteObject
+  db, storage, collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, increment, query, orderBy, storageRef, uploadBytes, getDownloadURL, deleteObject, runTransaction
 } from "../fb.js";
 import { $, $$, esc, money, modal, confirmBox, toast, errMsg, busy, num, toDateInput, fromDateInput, shrinkImage } from "../ui.js";
 
@@ -15,6 +15,117 @@ async function uploadImage(picked) {
   const ref = storageRef(storage, `products/${uid()}.${ext}`);
   await uploadBytes(ref, file, { contentType: type });
   return getDownloadURL(ref);
+}
+
+// ---- "Out of stock" switch on a product row (same behaviour as the Android app) -------------------------------------
+// Marking out of stock sets the stock to 0 (for a product with sizes, only the sizes chosen) and remembers what was there in
+// lastStock, so "Back in stock" can suggest it. Back in stock writes the quantity entered; with sizes it is shared among the
+// sizes that are out. Nothing else about the product changes.
+async function markOutOfStock(id, sizeIdx) {
+  const ref = doc(db, "products", id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("Product not found.");
+    const p = snap.data();
+    const vs = Array.isArray(p.variants) ? p.variants : [];
+    // outOfStockAt = since when it has been out (the Out of stock page lists the longest-out first); kept if already set.
+    const outSince = Number(p.outOfStockAt) > 0 ? Number(p.outOfStockAt) : Date.now();
+    if (!vs.length) {
+      tx.update(ref, { lastStock: (Number(p.stock) || 0) > 0 ? Number(p.stock) : Number(p.lastStock) || 0, stock: 0, outOfStockAt: outSince });
+    } else {
+      tx.update(ref, {
+        variants: vs.map((v, i) =>
+          sizeIdx.includes(i) ? { ...v, lastStock: (Number(v.stock) || 0) > 0 ? Number(v.stock) : Number(v.lastStock) || 0, stock: 0 } : v
+        ),
+        outOfStockAt: outSince
+      });
+    }
+  });
+}
+
+async function markBackInStock(id, qty) {
+  const ref = doc(db, "products", id);
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("Product not found.");
+    const p = snap.data();
+    const vs = Array.isArray(p.variants) ? p.variants : [];
+    if (!vs.length) {
+      tx.update(ref, { stock: qty, outOfStockAt: 0 });
+      return;
+    }
+    const out = vs.map((v, i) => i).filter((i) => (Number(vs[i].stock) || 0) <= 0);
+    if (!out.length) throw new Error("No size of this product is out of stock.");
+    const share = Math.floor(qty / out.length);
+    const extra = qty % out.length;
+    // Every size that was out gets stock here (a share of qty is at least 0), so nothing is left out unless qty < number of sizes.
+    const next = vs.map((v, i) => (out.includes(i) ? { ...v, stock: share + (out.indexOf(i) < extra ? 1 : 0) } : v));
+    tx.update(ref, { variants: next, outOfStockAt: next.some((v) => (Number(v.stock) || 0) <= 0) ? Number(p.outOfStockAt) || 0 : 0 });
+  });
+}
+
+/** Sheet 1: confirm marking out of stock (a product with sizes lists the sizes that still have stock). */
+function openMarkOut(p) {
+  const vs = Array.isArray(p.variants) ? p.variants : [];
+  const m = modal({ title: `Mark ${p.name} out of stock?` });
+  m.body.innerHTML = `<p class="hint" style="margin:0 0 12px">Customers will see "Out of stock" and cannot add it to the cart. Orders already placed are not affected.</p>
+    ${
+      vs.length
+        ? `<div class="field"><label class="f">Which sizes are out?</label>${vs
+            .map((v, i) => ((Number(v.stock) || 0) > 0 ? `<label style="display:block;margin:6px 0"><input type="checkbox" data-sz="${i}" checked> ${esc(v.label)} · stock ${Number(v.stock) || 0}</label>` : ""))
+            .join("")}</div>`
+        : ""
+    }
+    <p class="err-line" id="oerr" role="alert"></p>`;
+  m.footer.innerHTML = `<button class="btn ghost" type="button" data-no>Cancel</button><button class="btn danger" type="button" data-go>Mark out of stock</button>`;
+  $("[data-no]", m.footer).onclick = () => m.close();
+  const go = $("[data-go]", m.footer);
+  go.onclick = () =>
+    busy(go, async () => {
+      const idx = $$("[data-sz]", m.body).filter((c) => c.checked).map((c) => Number(c.dataset.sz));
+      if (vs.length && !idx.length) {
+        $("#oerr", m.body).textContent = "Choose at least one size.";
+        return;
+      }
+      try {
+        await markOutOfStock(p.id, idx);
+        toast(`${p.name} marked out of stock`);
+        m.close();
+      } catch (err) {
+        $("#oerr", m.body).textContent = errMsg(err);
+      }
+    });
+}
+
+/** Sheet 2: how many units are in stock again. */
+function openBackInStock(p) {
+  const vs = Array.isArray(p.variants) ? p.variants : [];
+  const last = vs.length ? vs.filter((v) => (Number(v.stock) || 0) <= 0).reduce((a, v) => a + (Number(v.lastStock) || 0), 0) : Number(p.lastStock) || 0;
+  const m = modal({ title: `${p.name} is back in stock` });
+  m.body.innerHTML = `<p class="hint" style="margin:0 0 12px">${vs.length ? "Set how many units came in. They are shared among the sizes that were out." : "How many units do you have now?"}</p>
+    <div class="field"><label class="f" for="bq">Quantity</label><input class="in" id="bq" inputmode="numeric" value="${last > 0 ? last : 10}" style="max-width:160px">
+    <div class="chips" style="margin-top:8px">${[10, 25, 50, 100].map((n) => `<button type="button" class="chip" data-q="${n}">${n}</button>`).join("")}</div>
+    ${last > 0 ? `<div class="hint" style="margin-top:6px">Last time it had ${last} in stock.</div>` : ""}</div>
+    <p class="err-line" id="berr2" role="alert"></p>`;
+  m.footer.innerHTML = `<button class="btn ghost" type="button" data-no>Cancel</button><button class="btn" type="button" data-go>Back in stock</button>`;
+  $$("[data-q]", m.body).forEach((b) => (b.onclick = () => ($("#bq", m.body).value = b.dataset.q)));
+  $("[data-no]", m.footer).onclick = () => m.close();
+  const go = $("[data-go]", m.footer);
+  go.onclick = () =>
+    busy(go, async () => {
+      const qty = Math.trunc(Number($("#bq", m.body).value));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        $("#berr2", m.body).textContent = "Enter how many units are in stock.";
+        return;
+      }
+      try {
+        await markBackInStock(p.id, qty);
+        toast(`${p.name} is back in stock (${qty})`);
+        m.close();
+      } catch (err) {
+        $("#berr2", m.body).textContent = errMsg(err);
+      }
+    });
 }
 
 /** Best effort: removes a picture we uploaded; never blocks the delete. */
@@ -37,7 +148,9 @@ export function render(view) {
   const DAY = 24 * 60 * 60 * 1000;
 
   view.innerHTML = `
+    <style>.sw.oos input:checked+span{background:var(--err)}</style>
     <div class="ph"><h1>Products</h1><div class="sp"></div><button class="btn" id="add" type="button"><i class="ti ti-plus"></i> New product</button></div>
+    <a id="oosBanner" href="#/outofstock" style="display:none;align-items:center;gap:8px;background:var(--err-bg);color:var(--err);border:1px solid var(--err);border-radius:12px;padding:10px 14px;margin-bottom:14px;font-weight:700;text-decoration:none"><i class="ti ti-package-off"></i><span id="oosBannerTxt" style="flex:1"></span><span>View</span><i class="ti ti-chevron-right"></i></a>
     <div class="toolbar">
       <input class="in" id="q" type="search" placeholder="Name, brand or SKU" aria-label="Search products">
       <select class="in" id="cf" style="max-width:200px" aria-label="Category"><option value="">All categories</option></select>
@@ -49,6 +162,13 @@ export function render(view) {
   const catName = (id) => (categories.find((c) => c.id === id) || {}).name || "";
 
   function drawList() {
+    // Red banner: how many products are out of stock (or have a size out); it opens the Out of stock page.
+    const outCount = products.filter(
+      (p) => p.active !== false && (p.variants && p.variants.length ? p.variants.some((v) => (Number(v.stock) || 0) <= 0) : (Number(p.stock) || 0) <= 0)
+    ).length;
+    const banner = $("#oosBanner", view);
+    banner.style.display = outCount === 0 ? "none" : "flex";
+    $("#oosBannerTxt", view).textContent = `${outCount} out of stock`;
     const q = search.trim().toLowerCase();
     const now = Date.now();
     const rows = products
@@ -79,13 +199,15 @@ export function render(view) {
       .map((p) => {
         const s = totalStock(p);
         const img = p.imageUrl || (p.imageUrls || [])[0];
-        return `<div class="row-card" data-id="${esc(p.id)}" tabindex="0" role="button">
+        return `<div class="row-card" data-id="${esc(p.id)}" tabindex="0" role="button"${s <= 0 ? ' style="background:#FFF8F7;border-color:#F3C9C2"' : ""}>
         ${img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy">` : '<div class="thumb ph"><i class="ti ti-photo"></i></div>'}
         <div><div class="t">${esc(p.name)} <span class="muted" style="font-weight:500">${esc(p.unit)}</span></div>
           <div class="s">${esc(catName(p.categoryId) || "No category")}${p.brand ? " · " + esc(p.brand) : ""}${p.variants && p.variants.length > 1 ? ` · ${p.variants.length} sizes` : ""}</div></div>
         <div class="r"><b>${money(p.price)}</b>${p.mrp > p.price ? ` <s class="muted">${money(p.mrp)}</s>` : ""}
-          <span class="badge ${s <= 0 ? "b-err" : s <= 5 ? "b-warn" : "b-ok"}">Stock ${s}</span>
-          ${p.active === false ? '<span class="badge b-muted">Inactive</span>' : ""}</div></div>`;
+          <span class="badge ${s <= 0 ? "b-err" : s <= 5 ? "b-warn" : "b-ok"}">${s <= 0 ? "Out of stock" : "Stock " + s}</span>
+          ${p.active === false ? '<span class="badge b-muted">Inactive</span>' : ""}
+          <label class="sw oos" data-oos="${esc(p.id)}" title="Out of stock" style="margin-left:6px"><input type="checkbox" ${s <= 0 ? "checked" : ""} aria-label="Out of stock"><span></span></label>
+          <small class="muted" style="font-size:11.5px">Out of stock</small></div></div>`;
       })
       .join("");
   }
@@ -326,6 +448,15 @@ export function render(view) {
   }
 
   view.addEventListener("click", (e) => {
+    // The out-of-stock switch: it only asks (the sheet decides), so the checkbox never flips by itself.
+    const oos = e.target.closest("[data-oos]");
+    if (oos) {
+      e.preventDefault();
+      e.stopPropagation();
+      const p = products.find((x) => x.id === oos.dataset.oos);
+      if (p) (totalStock(p) > 0 ? openMarkOut(p) : openBackInStock(p));
+      return;
+    }
     if (e.target.closest("#add")) return openForm(null);
     const row = e.target.closest(".row-card[data-id]");
     if (row) openForm(products.find((p) => p.id === row.dataset.id));

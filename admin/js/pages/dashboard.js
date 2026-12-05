@@ -63,8 +63,9 @@ export function render(view) {
     let outOfStock = 0;
     products.forEach((p) => {
       if (p.active === false) return;
-      const stock = p.variants && p.variants.length ? p.variants.reduce((a, v) => a + num(v.stock), 0) : num(p.stock);
-      if (stock <= 0) outOfStock++;
+      // Same rule as the Out of stock page: the product, or one of its sizes, has no stock.
+      const out = p.variants && p.variants.length ? p.variants.some((v) => num(v.stock) <= 0) : num(p.stock) <= 0;
+      if (out) outOfStock++;
     });
 
     const liveOrders = [...open]
@@ -94,7 +95,7 @@ export function render(view) {
       <div class="attrow">
         <a class="attc" href="#/orders"><div class="ic b-err"><i class="ti ti-clock-exclamation"></i></div><div><b>${placed}</b><span>Orders waiting</span></div></a>
         <a class="attc" href="#/orders"><div class="ic b-warn"><i class="ti ti-motorbike"></i></div><div><b>${needAgent}</b><span>Need a delivery boy</span></div></a>
-        <a class="attc" href="#/products"><div class="ic" style="background:var(--info-bg);color:var(--info)"><i class="ti ti-package-off"></i></div><div><b>${outOfStock}</b><span>Out of stock</span></div></a>
+        <a class="attc" href="#/outofstock"><div class="ic" style="background:var(--info-bg);color:var(--info)"><i class="ti ti-package-off"></i></div><div><b>${outOfStock}</b><span>Out of stock</span></div></a>
         <a class="attc" href="#/areas"><div class="ic" style="background:var(--surface);color:var(--brand)"><i class="ti ti-map-pin"></i></div><div><b>${requestGroups}</b><span>Village requests</span></div></a>
       </div>
 
