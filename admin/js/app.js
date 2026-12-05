@@ -27,6 +27,7 @@ export const SECTIONS = [
   ["customers", "Customers", "ti-users", "Customer list and report", () => import("./pages/customers.js")],
   ["users", "Users", "ti-user-circle", "All users: free delivery, history, delete", () => import("./pages/users.js")],
   ["fees", "Fees", "ti-truck-delivery", "Delivery, handling and express fees", () => import("./pages/fees.js")],
+  ["orderlimit", "Order limit", "ti-shopping-cart-x", "Max items in one order", () => import("./pages/orderlimit.js")],
   ["areas", "Service areas", "ti-map-pin", "Villages and order on/off", () => import("./pages/areas.js")],
   ["delivery", "Delivery boys", "ti-motorbike", "Delivery accounts", () => import("./pages/delivery.js")],
   ["reports", "Reports", "ti-chart-bar", "Sales and profit", () => import("./pages/reports.js")],
@@ -39,7 +40,7 @@ export const SECTIONS = [
 const GROUPS = [
   ["Sell", ["orders", "customers", "users", "delivery", "feedback"]],
   ["Catalog", ["products", "outofstock", "categories", "banners", "coupons"]],
-  ["Store", ["fees", "areas", "appupdate"]],
+  ["Store", ["fees", "orderlimit", "areas", "appupdate"]],
   ["Marketing", ["offers", "reports"]]
 ];
 const MOBILE_MAIN = ["", "orders", "products", "customers"]; // bottom bar; "More" opens the full list
