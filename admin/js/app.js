@@ -1,6 +1,11 @@
 import { auth, db, onAuthStateChanged, signOut, doc, getDoc, setDoc, collection, query, where, onSnapshot } from "./fb.js";
 import { $, esc, toast, errMsg, confirmBox } from "./ui.js";
 
+// Same rule as Product.hasOutOfStockPart() in the app: on sale, and the product (or one of its sizes) has no stock.
+const hasOutOfStockPart = (p) =>
+  p.active !== false &&
+  (Array.isArray(p.variants) && p.variants.length ? p.variants.some((v) => (Number(v.stock) || 0) <= 0) : (Number(p.stock) || 0) <= 0);
+
 // Clickjacking guard: this page must never run inside another site's frame (GitHub Pages can't send X-Frame-Options).
 if (window.top !== window.self) {
   document.documentElement.style.display = "none";
@@ -15,6 +20,7 @@ if (window.top !== window.self) {
 export const SECTIONS = [
   ["orders", "Orders", "ti-receipt-2", "View orders and update status", () => import("./pages/orders.js")],
   ["products", "Products", "ti-package", "Products, prices and stock", () => import("./pages/products.js")],
+  ["outofstock", "Out of stock", "ti-package-off", "Products that are out of stock", () => import("./pages/outofstock.js")],
   ["categories", "Category", "ti-category", "Categories and their photos", () => import("./pages/categories.js")],
   ["banners", "Banners", "ti-photo", "Home page banners", () => import("./pages/banners.js")],
   ["coupons", "Coupons", "ti-ticket", "Coupon codes", () => import("./pages/coupons.js")],
@@ -32,7 +38,7 @@ export const SECTIONS = [
 // How the left menu is grouped (section keys from SECTIONS).
 const GROUPS = [
   ["Sell", ["orders", "customers", "users", "delivery", "feedback"]],
-  ["Catalog", ["products", "categories", "banners", "coupons"]],
+  ["Catalog", ["products", "outofstock", "categories", "banners", "coupons"]],
   ["Store", ["fees", "areas", "appupdate"]],
   ["Marketing", ["offers", "reports"]]
 ];
@@ -44,12 +50,16 @@ let cleanup = null;
 let started = false;
 let current = "";
 let newOrders = 0;
+let outOfStock = 0;
 
 function route() {
   return (location.hash.replace(/^#\/?/, "") || "").split("/")[0];
 }
 
-const badge = (key) => (key === "orders" && newOrders ? `<span class="n">${newOrders > 99 ? "99+" : newOrders}</span>` : "");
+const badge = (key) => {
+  const count = key === "orders" ? newOrders : key === "outofstock" ? outOfStock : 0;
+  return count ? `<span class="n">${count > 99 ? "99+" : count}</span>` : "";
+};
 const link = (key, cls = "") => {
   const s = key === "" ? ["", "Dashboard", "ti-layout-dashboard"] : sec(key);
   return `<a href="#/${s[0]}" class="${current === key ? "on" : ""} ${cls}"><i class="ti ${s[2]}"></i>${esc(s[1])}${badge(key)}</a>`;
@@ -134,6 +144,18 @@ function watchShell() {
       const n = s.docs.filter((d) => !isUnpaidOnline(d.data())).length;
       if (n !== newOrders) {
         newOrders = n;
+        drawNav();
+      }
+    },
+    () => {}
+  );
+  // Products that are out of stock (or have a size out), shown as a badge on Out of stock. Same rule as the page itself.
+  onSnapshot(
+    collection(db, "products"),
+    (s) => {
+      const count = s.docs.filter((d) => hasOutOfStockPart(d.data())).length;
+      if (count !== outOfStock) {
+        outOfStock = count;
         drawNav();
       }
     },
