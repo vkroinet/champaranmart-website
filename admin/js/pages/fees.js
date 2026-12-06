@@ -2,7 +2,9 @@ import { db, doc, onSnapshot, setDoc } from "../fb.js";
 import { $, esc, toast, errMsg, busy } from "../ui.js";
 
 // Same defaults as the app (FeeSettings.kt). They apply until the admin saves their own.
-const DEFAULTS = { deliveryFee: 25, freeDeliveryAbove: 99, handlingFee: 5, expressFee: 30, expressEnabled: true, upiEnabled: true, codEnabled: true };
+const DEFAULTS = { deliveryFee: 25, freeDeliveryAbove: 99, handlingFee: 5, expressFee: 30, expressEnabled: true, pickupEnabled: true, pickupFee: 0, upiEnabled: true, codEnabled: true, qrEnabled: false, upiId: "", upiPayeeName: "" };
+// A UPI ID looks like name@bank. "Pay by QR" needs one, and is OFF until the admin switches it on.
+const UPI_ID_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
 const ref = () => doc(db, "settings", "fees");
 
 export function render(view) {
@@ -34,10 +36,25 @@ export function render(view) {
         <div class="field" style="max-width:260px"><label class="f" for="f-exp">Express fee (₹)</label><input class="in" id="f-exp" inputmode="decimal" value="${esc(f.expressFee)}"></div>
       </div>
       <div class="card" style="max-width:640px;margin-bottom:16px">
+        <h2 style="font-size:17px;margin:0 0 4px">Collect from the shop</h2>
+        <p class="hint" style="margin:0 0 12px">Customers can choose to collect their order from the shop. The pickup fee replaces the delivery fee and is always charged (enter 0 for free pickup). The handling fee still applies.</p>
+        <label class="chk" style="margin-bottom:14px"><span class="sw"><input type="checkbox" id="f-pick-on" ${f.pickupEnabled !== false ? "checked" : ""}><span></span></span><span id="pick-label"></span></label>
+        <div class="field" style="max-width:260px"><label class="f" for="f-pick">Pickup fee (₹)</label><input class="in" id="f-pick" inputmode="decimal" value="${esc(f.pickupFee)}"></div>
+      </div>
+      <div class="card" style="max-width:640px;margin-bottom:16px">
         <h2 style="font-size:17px;margin:0 0 4px">Payment methods</h2>
         <p class="hint" style="margin:0 0 12px">Choose which payment options customers see at checkout. A change applies at once, to new orders. At least one must stay ON.</p>
         <label class="chk" style="margin-bottom:10px"><span class="sw"><input type="checkbox" id="f-upi-on" ${f.upiEnabled !== false ? "checked" : ""}><span></span></span><span id="upi-label"></span></label>
         <label class="chk"><span class="sw"><input type="checkbox" id="f-cod-on" ${f.codEnabled !== false ? "checked" : ""}><span></span></span><span id="cod-label"></span></label>
+      </div>
+      <div class="card" style="max-width:640px;margin-bottom:16px">
+        <h2 style="font-size:17px;margin:0 0 4px">Pay by QR (UPI)</h2>
+        <p class="hint" style="margin:0 0 12px">Customers can pay at checkout by scanning a QR made with the UPI ID below, and the delivery boy can show the same QR on COD orders. The money goes straight to your bank. Because of that, someone must confirm "Payment received" after checking their UPI app or SMS. It is OFF by default; switch it on when you need it. A business UPI ID is better than a personal one (personal IDs have daily limits).</p>
+        <label class="chk" style="margin-bottom:14px"><span class="sw"><input type="checkbox" id="f-qr-on" ${f.qrEnabled === true ? "checked" : ""}><span></span></span><span id="qr-label"></span></label>
+        <div class="grid2">
+          <div class="field"><label class="f" for="f-upiid">Shop UPI ID</label><input class="in" id="f-upiid" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="shopname@bank" maxlength="100" value="${esc(f.upiId)}"></div>
+          <div class="field"><label class="f" for="f-payee">Name shown to the payer (optional)</label><input class="in" id="f-payee" type="text" autocomplete="off" maxlength="60" placeholder="Champaran Mart" value="${esc(f.upiPayeeName)}"></div>
+        </div>
       </div>
       <div class="card" style="max-width:640px;margin-bottom:16px;background:var(--surface)">
         <div class="hint" style="margin:0 0 6px;font-weight:700">What customers will see</div>
@@ -58,8 +75,10 @@ export function render(view) {
   function renderLabel() {
     const on = $("#f-exp-on", view).checked;
     $("#exp-label", view).textContent = on ? "Express delivery is ON" : "Express delivery is OFF";
+    $("#pick-label", view).textContent = $("#f-pick-on", view).checked ? "Collect from the shop is ON" : "Collect from the shop is OFF";
     $("#upi-label", view).textContent = $("#f-upi-on", view).checked ? "UPI (online payment) is ON" : "UPI (online payment) is OFF";
     $("#cod-label", view).textContent = $("#f-cod-on", view).checked ? "Cash on Delivery is ON" : "Cash on Delivery is OFF";
+    $("#qr-label", view).textContent = $("#f-qr-on", view).checked ? "QR payment is ON" : "QR payment is OFF";
   }
 
   function renderPreview() {
@@ -71,8 +90,14 @@ export function render(view) {
     if (hand != null && !isNaN(hand)) lines.push(hand > 0 ? `Handling: ${fmt(hand)} on every order.` : "Handling: no handling fee.");
     if (!on) lines.push("Express: switched OFF. Customers only see standard delivery.");
     else if (exp != null && !isNaN(exp)) lines.push(`Express: ${fmt(exp)} delivery fee, always.`);
+    const pick = val("#f-pick");
+    if (!$("#f-pick-on", view).checked) lines.push("Pickup: switched OFF. Customers only see delivery options.");
+    else if (pick != null && !isNaN(pick)) lines.push(pick > 0 ? `Pickup: ${fmt(pick)} fee, always.` : "Pickup: free (handling fee still applies).");
     if (!$("#f-upi-on", view).checked) lines.push("UPI: switched OFF. Customers can only pay Cash on Delivery.");
     if (!$("#f-cod-on", view).checked) lines.push("Cash on Delivery: switched OFF. Customers must pay online (UPI).");
+    const upiId = ($("#f-upiid", view).value || "").trim();
+    if ($("#f-qr-on", view).checked) lines.push(`Pay by QR: ON. Customers can pay at checkout by scanning a QR for ${upiId || "your UPI ID"}.`);
+    else lines.push("Pay by QR: OFF. Customers don't see it.");
     $("#preview", view).textContent = lines.join("\n");
   }
 
@@ -106,6 +131,36 @@ export function render(view) {
     }
   });
 
+  // Pay by QR applies at once too, but it can only be switched ON with a valid UPI ID. The ID typed in the box is saved together
+  // with the switch, so the QR never uses an old ID.
+  view.addEventListener("change", async (e) => {
+    if (!e.target.matches("#f-qr-on")) return;
+    const box = e.target;
+    const on = box.checked;
+    const upiId = ($("#f-upiid", view).value || "").trim();
+    const payee = ($("#f-payee", view).value || "").trim();
+    if (on && !UPI_ID_RE.test(upiId)) {
+      box.checked = false;
+      renderLabel();
+      renderPreview();
+      toast("Enter your UPI ID (like shopname@bank) before switching QR payment on.", "err");
+      return;
+    }
+    renderLabel();
+    renderPreview();
+    try {
+      await setDoc(ref(), on ? { qrEnabled: true, upiId, upiPayeeName: payee } : { qrEnabled: false }, { merge: true });
+      saved.qrEnabled = on;
+      if (on) saved = { ...saved, upiId, upiPayeeName: payee };
+      toast(on ? "QR payment ON" : "QR payment OFF");
+    } catch (err) {
+      box.checked = saved.qrEnabled === true;
+      renderLabel();
+      renderPreview();
+      toast(errMsg(err), "err");
+    }
+  });
+
   view.addEventListener("change", async (e) => {
     if (!e.target.matches("#f-exp-on")) return;
     const box = e.target;
@@ -125,13 +180,32 @@ export function render(view) {
     }
   });
 
+  // Collect from the shop applies at once too, like Express; the fee waits for "Save fees".
+  view.addEventListener("change", async (e) => {
+    if (!e.target.matches("#f-pick-on")) return;
+    const box = e.target;
+    const on = box.checked;
+    renderLabel();
+    renderPreview();
+    try {
+      await setDoc(ref(), { pickupEnabled: on }, { merge: true });
+      saved.pickupEnabled = on;
+      toast(on ? "Collect from the shop ON" : "Collect from the shop OFF");
+    } catch (err) {
+      box.checked = saved.pickupEnabled !== false;
+      renderLabel();
+      renderPreview();
+      toast(errMsg(err), "err");
+    }
+  });
+
   view.addEventListener("click", (e) => {
     const btn = e.target.closest("#save");
     if (!btn) return;
     busy(btn, async () => {
       const err = $("#ferr", view);
       err.textContent = "";
-      const vals = [val("#f-del"), val("#f-free"), val("#f-hand"), val("#f-exp")];
+      const vals = [val("#f-del"), val("#f-free"), val("#f-hand"), val("#f-exp"), val("#f-pick")];
       if (vals.some((v) => v == null || isNaN(v))) {
         err.textContent = "Enter an amount in every field (enter 0 to switch a fee off).";
         return;
@@ -140,11 +214,23 @@ export function render(view) {
         err.textContent = "Amounts cannot be negative.";
         return;
       }
-      const [deliveryFee, freeDeliveryAbove, handlingFee, expressFee] = vals;
+      const [deliveryFee, freeDeliveryAbove, handlingFee, expressFee, pickupFee] = vals;
       const expressEnabled = $("#f-exp-on", view).checked;
+      const pickupEnabled = $("#f-pick-on", view).checked;
+      // The QR settings: the ID is only checked when something is typed, and cannot be removed while QR payment is ON.
+      const upiId = ($("#f-upiid", view).value || "").trim();
+      const upiPayeeName = ($("#f-payee", view).value || "").trim();
+      if (upiId && !UPI_ID_RE.test(upiId)) {
+        err.textContent = "Enter a valid UPI ID, like shopname@bank.";
+        return;
+      }
+      if (!upiId && $("#f-qr-on", view).checked) {
+        err.textContent = "Switch QR payment off before removing the UPI ID.";
+        return;
+      }
       try {
-        await setDoc(ref(), { deliveryFee, freeDeliveryAbove, handlingFee, expressFee, expressEnabled }, { merge: true });
-        saved = { ...saved, deliveryFee, freeDeliveryAbove, handlingFee, expressFee, expressEnabled };
+        await setDoc(ref(), { deliveryFee, freeDeliveryAbove, handlingFee, expressFee, expressEnabled, pickupFee, pickupEnabled, upiId, upiPayeeName }, { merge: true });
+        saved = { ...saved, deliveryFee, freeDeliveryAbove, handlingFee, expressFee, expressEnabled, pickupFee, pickupEnabled, upiId, upiPayeeName };
         toast("Fees saved");
       } catch (e2) {
         err.textContent = errMsg(e2);

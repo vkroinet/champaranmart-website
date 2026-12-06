@@ -223,7 +223,7 @@ function printBill(o) {
   <p>${esc(o.customerName)} ${esc(o.customerPhone)}<br>${esc(o.address)}</p><hr>
   <table style="width:100%;border-collapse:collapse">${rows}</table><hr>
   <table style="width:100%"><tr><td>Items</td><td style="text-align:right">${money(itemsTotal(o))}</td></tr>
-  <tr><td>Delivery</td><td style="text-align:right">${money(o.deliveryFee)}</td></tr>
+  <tr><td>${o.deliveryType === "pickup" ? "Pickup fee" : "Delivery"}</td><td style="text-align:right">${money(o.deliveryFee)}</td></tr>
   <tr><td>Handling</td><td style="text-align:right">${money(handlingOf(o))}</td></tr>
   <tr><td><b>Total</b></td><td style="text-align:right"><b>${money(o.totalAmount)}</b></td></tr></table>
   <p style="text-align:center">${esc(payLabel(o))}<br>Thank you!</p>
@@ -397,7 +397,7 @@ export function render(view) {
       }
       <div class="bill">
         <div><span>Items</span><span>${money(itemsTotal(o))}</span></div>
-        <div><span>Delivery fee</span><span>${money(o.deliveryFee)}</span></div>
+        <div><span>${o.deliveryType === "pickup" ? "Pickup fee" : "Delivery fee"}</span><span>${money(o.deliveryFee)}</span></div>
         <div><span>Handling fee</span><span>${money(handlingOf(o))}</span></div>
         <div class="tot"><span>Total</span><span>${money(o.totalAmount)}</span></div>
       </div>
