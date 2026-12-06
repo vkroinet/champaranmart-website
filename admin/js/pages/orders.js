@@ -1,5 +1,5 @@
 import {
-  db, storage, storageRef, getDownloadURL, collection, query, orderBy, limit, onSnapshot, doc, updateDoc, runTransaction, increment, getDocs, where
+  db, auth, storage, storageRef, getDownloadURL, collection, query, orderBy, limit, onSnapshot, doc, updateDoc, runTransaction, increment, getDocs, where
 } from "../fb.js";
 import { $, $$, esc, money, fmtDate, modal, confirmBox, toast, errMsg, busy, waLink } from "../ui.js";
 import { isUnpaidOnline } from "./dashboard.js";
@@ -43,7 +43,21 @@ const handlingOf = (o) =>
     ? o.handlingFee
     : Math.max(0, (Number(o.totalAmount) || 0) - itemsTotal(o) - (Number(o.deliveryFee) || 0));
 const payLabel = (o) =>
-  o.paymentMethod === "UPI" ? (o.paymentStatus === "paid" ? "UPI paid" : "UPI") : "COD";
+  o.paymentMethod === "UPI" ? (o.paymentStatus === "paid" ? "UPI paid" : "UPI") : o.paymentMethod === "QR" ? "QR" : "COD";
+
+// ---- "Pay by QR (UPI)" ----------------------------------------------------------------------------------------------
+// The money goes straight to the shop's bank, so someone has to confirm it: the customer taps "I have paid" (qrClaimedAt), then
+// an admin (here) or the delivery boy taps "Payment received", which sets paymentStatus "paid" + paidVia "QR" (+ paidAt, and who
+// confirmed). A COD order can also end up "Paid via QR" when the delivery boy collected the amount by QR.
+const isQrOrder = (o) => o.paymentMethod === "QR";
+const paidViaQr = (o) => o.paymentStatus === "paid" && o.paidVia === "QR";
+/** [text, foreground, background] of the QR payment tag, or null when this order has none. */
+function qrTag(o) {
+  if (paidViaQr(o)) return ["Paid via QR", "#1F7A3D", "#E6F5EA"];
+  if (!isQrOrder(o) || o.paymentStatus === "paid") return null;
+  if (Number(o.qrClaimedAt) > 0) return ["QR: customer says paid", "#1D4ED8", "#E8F0FE"];
+  return ["QR: unpaid", "#B7791F", "#FFF4DB"];
+}
 
 // ---- Taking one item out of an order ("Item nahi hai") --------------------------------------------------------
 // Same rules and wording as the Android app (OrderRepository.removeItem / RemoveItemMessage.kt). The line leaves
@@ -300,13 +314,14 @@ export function render(view) {
           (o.deliveryType === "express" ? tag("Express", "#C2570C", "#FFE9D6") : "") +
           (o.deliveryType === "pickup" ? tag("Pickup", "#475569", "#E8EDF3") : "") +
           (paidOnline(o) ? tag("UPI paid", "#1F7A3D", "#E6F5EA") : "") +
+          (qrTag(o) ? tag(esc(qrTag(o)[0]), qrTag(o)[1], qrTag(o)[2]) : "") +
           (o.refundStatus === "pending" && Number(o.refundDue) > 0 ? tag("Refund pending", "#C7442F", "#FDECEA") : "");
         return `<div class="row-card" data-id="${esc(o.id)}" tabindex="0" role="button" style="background:${col[1]};border-color:${col[0]}33">
         <i class="ti ti-receipt-2" style="font-size:22px;color:${col[0]}"></i>
         <div><div class="t">#${orderNo(o)} · ${esc(o.customerName || "Customer")}${tags}</div>
           <div class="s">${(o.items || []).length} ${(o.items || []).length === 1 ? "item" : "items"} · ${esc(fmtDate(o.createdAt))}</div></div>
         <div class="r"><b>${money(o.totalAmount)}</b>
-          ${paidOnline(o) ? "" : `<span class="badge b-muted">${esc(payLabel(o))}</span>`}
+          ${paidOnline(o) || paidViaQr(o) ? "" : `<span class="badge b-muted">${esc(payLabel(o))}</span>`}
           <span class="badge" style="background:${col[0]};color:#fff">${esc(STATUS[o.status] || o.status)}</span></div>
       </div>`;
       })
@@ -340,7 +355,8 @@ export function render(view) {
       <div class="steps"><span class="badge b-${esc(o.status)}">${esc(STATUS[o.status] || o.status)}</span>
         ${o.deliveryType === "express" ? '<span class="badge b-warn">Express</span>' : ""}
         ${pickup ? '<span class="badge b-ok">Pickup</span>' : ""}
-        <span class="badge b-muted">${esc(payLabel(o))}</span></div>
+        <span class="badge b-muted">${esc(payLabel(o))}</span>
+        ${qrTag(o) ? `<span class="badge" style="color:${qrTag(o)[1]};background:${qrTag(o)[2]}">${esc(qrTag(o)[0])}</span>` : ""}</div>
       <dl class="kv">
         <dt>Customer</dt><dd>${esc(o.customerName)}${o.customerPhone ? ` · <a href="tel:${esc(o.customerPhone)}">${esc(o.customerPhone)}</a>` : ""}${(() => {
           const wa = waLink(o.customerPhone, `नमस्ते ${String(o.customerName || "").trim()} जी, चंपारण मार्ट की तरफ़ से। आपके ऑर्डर #${orderNo(o)} के बारे में: `);
@@ -352,6 +368,8 @@ export function render(view) {
         ${o.outForDeliveryAt ? `<dt>Out for delivery</dt><dd>${esc(fmtDate(o.outForDeliveryAt))}</dd>` : ""}
         ${o.deliveredAt ? `<dt>Delivered</dt><dd>${esc(fmtDate(o.deliveredAt))}</dd>` : ""}
         ${o.razorpayPaymentId ? `<dt>Payment id</dt><dd>${esc(o.razorpayPaymentId)}</dd>` : ""}
+        ${Number(o.qrClaimedAt) > 0 ? `<dt>Customer said paid</dt><dd>${esc(fmtDate(o.qrClaimedAt))}</dd>` : ""}
+        ${paidViaQr(o) && Number(o.paidAt) > 0 ? `<dt>Payment received</dt><dd>${esc(fmtDate(o.paidAt))}</dd>` : ""}
       </dl>
       <div class="items">${(o.items || [])
         .map(
@@ -407,6 +425,7 @@ export function render(view) {
       </div>`;
     detail.footer.innerHTML = `
       <button class="btn ghost" type="button" data-print><i class="ti ti-printer"></i> Bill</button>
+      ${isQrOrder(o) && o.paymentStatus !== "paid" && o.status !== "cancelled" ? '<button class="btn ghost" type="button" data-received style="color:#1F7A3D;border-color:#1F7A3D"><i class="ti ti-circle-check"></i> Payment received</button>' : ""}
       ${o.status !== "cancelled" && o.status !== "delivered" ? '<button class="btn ghost" type="button" data-cancel style="color:var(--err)">Cancel order</button>' : ""}
       ${next ? `<button class="btn" type="button" data-next="${next}">${esc(pickup && next === "delivered" ? "Mark as collected" : NEXT_LABEL[next])}</button>` : ""}`;
 
@@ -462,10 +481,27 @@ export function render(view) {
             toast(errMsg(err), "err");
           }
         });
+    const rcv = $("[data-received]", detail.footer);
+    if (rcv)
+      rcv.onclick = async () => {
+        if (!(await confirmBox(`Confirm that you have received ${money(o.totalAmount)} for this order in your UPI app or bank?`, { okText: "Yes, received", cancelText: "Not yet" }))) return;
+        try {
+          await updateDoc(doc(db, "orders", o.id), {
+            paymentStatus: "paid",
+            paidVia: "QR",
+            paidAt: Date.now(),
+            paymentConfirmedBy: (auth.currentUser && auth.currentUser.uid) || ""
+          });
+          toast("Payment marked as received");
+        } catch (err) {
+          toast(errMsg(err), "err");
+        }
+      };
     const cb = $("[data-cancel]", detail.footer);
     if (cb)
       cb.onclick = async () => {
-        if (!(await confirmBox(`Order #${orderNo(o)} will be cancelled and its stock returned to the shelf. Continue?`, { okText: "Yes, cancel", cancelText: "No", danger: true }))) return;
+        const qrNote = paidViaQr(o) ? " This order was paid by QR. Refund the customer manually." : "";
+        if (!(await confirmBox(`Order #${orderNo(o)} will be cancelled and its stock returned to the shelf.${qrNote} Continue?`, { okText: "Yes, cancel", cancelText: "No", danger: true }))) return;
         try {
           await setStatus(o, "cancelled");
           toast("Order cancelled");
