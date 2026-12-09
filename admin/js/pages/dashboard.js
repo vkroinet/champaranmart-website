@@ -1,4 +1,4 @@
-import { db, collection, query, orderBy, limit, onSnapshot } from "../fb.js";
+import { db, collection, query, orderBy, limit, onSnapshot, where, doc, Timestamp } from "../fb.js";
 import { $, esc, money, startOfToday } from "../ui.js";
 
 export const isUnpaidOnline = (o) => o.paymentStatus === "pending" || o.paymentStatus === "failed";
@@ -33,8 +33,52 @@ export function render(view) {
   let requestGroups = 0;
   let gotOrders = false;
   let gotProducts = false;
+  // Live users (customers / delivery boys with the app open): the admin app is not needed for this, the same
+  // presence/{uid} heartbeats are read here. Updates only the card, never redraws the whole dashboard.
+  let presenceDocs = [];
+  let liveSettings = { enabled: true, intervalSec: 60 };
+  let liveOpen = false;
 
   view.innerHTML = `<div class="loading">Loading dashboard…</div>`;
+
+  const liveWindowMs = () => ((liveSettings.intervalSec >= 120 ? 120 : 60) * 2 + 20) * 1000;
+  function liveNow() {
+    const cutoff = Date.now() - liveWindowMs();
+    const live = presenceDocs.filter((p) => p.online && p.lastSeen >= cutoff);
+    return {
+      customers: live.filter((p) => p.role === "customer").sort((a, b) => b.lastSeen - a.lastSeen),
+      delivery: live.filter((p) => p.role === "delivery").length
+    };
+  }
+  const seenAgo = (ms) => {
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    return s < 60 ? s + "s ago" : Math.round(s / 60) + " min ago";
+  };
+  // Refreshes only the live card and its list (called on every heartbeat change and every 20 s).
+  function paintLive() {
+    const card = $("#live-card", view);
+    if (!card) return;
+    card.hidden = liveSettings.enabled === false;
+    const list = $("#live-list", view);
+    if (card.hidden) {
+      if (list) list.hidden = true;
+      return;
+    }
+    const { customers, delivery } = liveNow();
+    $("#live-n", view).textContent = customers.length;
+    $("#live-d", view).textContent = delivery ? delivery + " delivery boy" + (delivery === 1 ? "" : "s") + " live" : "Live customers";
+    if (list) {
+      list.hidden = !liveOpen;
+      list.innerHTML = customers.length
+        ? customers.map((p) => `<div class="lrow"><span>${esc(p.name || "Customer")}</span><span class="tiny">${esc(seenAgo(p.lastSeen))}</span></div>`).join("")
+        : `<div class="tiny" style="padding:8px 2px">Nobody is using the app right now.</div>`;
+    }
+  }
+  view.addEventListener("click", (e) => {
+    if (!e.target.closest("#live-card")) return;
+    liveOpen = !liveOpen;
+    paintLive();
+  });
 
   function draw() {
     if (!gotOrders || !gotProducts) return;
@@ -93,11 +137,13 @@ export function render(view) {
       </div>
 
       <div class="attrow">
+        <button type="button" class="attc live" id="live-card" hidden><div class="ic"><i class="ti ti-users"></i></div><div><b id="live-n">0</b><span id="live-d">Live customers</span></div></button>
         <a class="attc" href="#/orders"><div class="ic b-err"><i class="ti ti-clock-exclamation"></i></div><div><b>${placed}</b><span>Orders waiting</span></div></a>
         <a class="attc" href="#/orders"><div class="ic b-warn"><i class="ti ti-motorbike"></i></div><div><b>${needAgent}</b><span>Need a delivery boy</span></div></a>
         <a class="attc" href="#/outofstock"><div class="ic" style="background:var(--info-bg);color:var(--info)"><i class="ti ti-package-off"></i></div><div><b>${outOfStock}</b><span>Out of stock</span></div></a>
         <a class="attc" href="#/areas"><div class="ic" style="background:var(--surface);color:var(--brand)"><i class="ti ti-map-pin"></i></div><div><b>${requestGroups}</b><span>Village requests</span></div></a>
       </div>
+      <div class="card live-list" id="live-list" hidden></div>
 
       <div class="dgrid">
         <div class="card"><div class="dhd"><h3>Live orders</h3><a href="#/orders">View all</a></div>
@@ -133,9 +179,32 @@ export function render(view) {
           <a href="#/areas"><i class="ti ti-map-pin"></i>Villages</a>
         </div>
       </div>`;
+    paintLive();
   }
 
+  const liveTimer = setInterval(paintLive, 20000);
   const unsubs = [
+    onSnapshot(
+      doc(db, "settings", "livePresence"),
+      (snap) => {
+        const d = snap.exists() ? snap.data() : {};
+        liveSettings = { enabled: d.enabled !== false, intervalSec: Number(d.intervalSec) >= 120 ? 120 : 60 };
+        paintLive();
+      },
+      () => {}
+    ),
+    onSnapshot(
+      query(collection(db, "presence"), where("lastSeen", ">", Timestamp.fromMillis(Date.now() - 3600000))),
+      (snap) => {
+        presenceDocs = snap.docs.map((d) => {
+          const x = d.data();
+          const ts = x.lastSeen && x.lastSeen.toMillis ? x.lastSeen.toMillis() : 0;
+          return { name: String(x.name || ""), role: String(x.role || ""), online: x.online === true, lastSeen: ts };
+        });
+        paintLive();
+      },
+      () => {}
+    ),
     onSnapshot(
       query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(500)),
       (snap) => {
@@ -168,5 +237,8 @@ export function render(view) {
       () => {}
     )
   ];
-  return () => unsubs.forEach((u) => u());
+  return () => {
+    clearInterval(liveTimer);
+    unsubs.forEach((u) => u());
+  };
 }

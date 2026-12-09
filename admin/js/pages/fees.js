@@ -10,6 +10,8 @@ const ref = () => doc(db, "settings", "fees");
 export function render(view) {
   let filled = false;
   let saved = { ...DEFAULTS };
+  // Live users count (settings/livePresence): its own document, applies at once, not part of "Save fees".
+  let live = { enabled: true, intervalSec: 60 };
 
   view.innerHTML = `
     <div class="ph"><h1>Delivery &amp; Fees</h1></div>
@@ -56,6 +58,13 @@ export function render(view) {
           <div class="field"><label class="f" for="f-payee">Name shown to the payer (optional)</label><input class="in" id="f-payee" type="text" autocomplete="off" maxlength="60" placeholder="Champaran Mart" value="${esc(f.upiPayeeName)}"></div>
         </div>
       </div>
+      <div class="card" style="max-width:640px;margin-bottom:16px">
+        <h2 style="font-size:17px;margin:0 0 4px">Live users count</h2>
+        <p class="hint" style="margin:0 0 12px">Shows on the Dashboard (and Admin Home in the app) how many customers have the app open right now. Switch it off any time to stop it. It counts only customers on app version 2.3 or newer. A change applies at once.</p>
+        <label class="chk" style="margin-bottom:14px"><span class="sw"><input type="checkbox" id="f-live-on" ${live.enabled ? "checked" : ""}><span></span></span><span id="live-label"></span></label>
+        <div class="field" style="max-width:260px"><label class="f" for="f-live-gap">Update gap</label>
+          <select class="in" id="f-live-gap"><option value="60" ${live.intervalSec < 120 ? "selected" : ""}>Every 60 seconds</option><option value="120" ${live.intervalSec >= 120 ? "selected" : ""}>Every 120 seconds (half the cost)</option></select></div>
+      </div>
       <div class="card" style="max-width:640px;margin-bottom:16px;background:var(--surface)">
         <div class="hint" style="margin:0 0 6px;font-weight:700">What customers will see</div>
         <div id="preview" style="white-space:pre-line;font-size:14px"></div>
@@ -64,6 +73,12 @@ export function render(view) {
       <button class="btn" id="save" type="button"><i class="ti ti-device-floppy"></i> Save fees</button>`;
     renderLabel();
     renderPreview();
+    renderLiveLabel();
+  }
+
+  function renderLiveLabel() {
+    const box = $("#f-live-on", view);
+    if (box) $("#live-label", view).textContent = box.checked ? "Live users count is ON" : "Live users count is OFF";
   }
 
   const val = (id) => {
@@ -238,18 +253,59 @@ export function render(view) {
     });
   });
 
+  view.addEventListener("change", async (e) => {
+    const isOn = e.target.matches("#f-live-on");
+    if (!isOn && !e.target.matches("#f-live-gap")) return;
+    const box = $("#f-live-on", view);
+    const gapSel = $("#f-live-gap", view);
+    const next = { enabled: box.checked, intervalSec: Number(gapSel.value) >= 120 ? 120 : 60 };
+    renderLiveLabel();
+    try {
+      await setDoc(doc(db, "settings", "livePresence"), next, { merge: true });
+      live = next;
+      toast(isOn ? (next.enabled ? "Live users count ON" : "Live users count OFF") : "Update gap saved");
+    } catch (err) {
+      box.checked = live.enabled;
+      gapSel.value = String(live.intervalSec);
+      renderLiveLabel();
+      toast(errMsg(err), "err");
+    }
+  });
+
   // Fill the form once; later live updates must not overwrite what the admin is typing.
+  let liveRead = false;
+  let feesSnap = null;
+  const start = () => {
+    if (filled || !liveRead || !feesSnap) return;
+    filled = true;
+    saved = { ...DEFAULTS, ...(feesSnap.exists() ? feesSnap.data() : {}) };
+    draw(saved);
+  };
+  const unsubLive = onSnapshot(
+    doc(db, "settings", "livePresence"),
+    (s) => {
+      const d = s.exists() ? s.data() : {};
+      live = { enabled: d.enabled !== false, intervalSec: Number(d.intervalSec) >= 120 ? 120 : 60 };
+      liveRead = true;
+      start();
+    },
+    () => {
+      liveRead = true;
+      start();
+    }
+  );
   const unsub = onSnapshot(
     ref(),
     (s) => {
-      if (filled) return;
-      filled = true;
-      saved = { ...DEFAULTS, ...(s.exists() ? s.data() : {}) };
-      draw(saved);
+      feesSnap = s;
+      start();
     },
     (err) => {
       $("#body", view).innerHTML = `<div class="empty"><i class="ti ti-alert-triangle"></i>${esc(errMsg(err))}</div>`;
     }
   );
-  return () => unsub();
+  return () => {
+    unsub();
+    unsubLive();
+  };
 }
