@@ -78,9 +78,16 @@ button,input,select,textarea{font-family:inherit;font-size:15px;color:var(--ink)
 .hero .st div{background:rgba(255,255,255,.16);border-radius:14px;padding:10px 14px}
 .hero .st b{display:block;font-size:22px}
 .hero .st span{font-size:12px;opacity:.95}
-.attrow{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.attrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:14px}
 .attc{display:flex;gap:10px;align-items:center;border:1px solid var(--border);background:var(--card);border-radius:14px;padding:12px 14px;text-decoration:none;color:var(--ink)}
 .attc:hover{border-color:var(--brand)}
+button.attc{font:inherit;text-align:left;cursor:pointer;width:100%}
+.attc.live{border-color:var(--ok);background:var(--ok-bg)}
+.attc.live .ic{background:var(--ok);color:#fff}
+.attc.live b{color:var(--ok)}
+.live-list{margin-top:10px;padding:6px 14px}
+.live-list .lrow{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--border)}
+.live-list .lrow:first-child{border-top:0}
 .attc .ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:19px;flex:none}
 .attc b{display:block;font-size:20px;line-height:1.1}
 .attc span{font-size:12px;color:var(--muted)}
@@ -239,3 +246,4 @@ textarea.in{min-height:84px;resize:vertical}
 }
 @media (max-width:520px){.shop #shopLbl{display:none}.hero .st b{font-size:18px}}
 @media print{.side,.top,.mbar,.sheet,.toolbar,.md-f{display:none}}
+.attc[hidden],.live-list[hidden]{display:none}
