@@ -6,6 +6,24 @@ import { $, $$, esc, money, modal, confirmBox, toast, errMsg, busy, num, toDateI
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : "v" + Date.now() + Math.random().toString(16).slice(2));
 const totalStock = (p) => (p.variants && p.variants.length ? p.variants.reduce((a, v) => a + (v.stock || 0), 0) : p.stock || 0);
 
+/** The sizes (variants) of a product with their stock, or [] when it has only one size. */
+const sizeList = (p) =>
+  p.variants && p.variants.length > 1 ? p.variants.map((v) => ({ label: v.label || "", n: Math.max(0, Number(v.stock) || 0) })) : [];
+
+/** One small chip per size under a product's name: its own stock, red "Out" at 0 and amber "Low" at 5 or fewer. */
+function sizeChips(p) {
+  const list = sizeList(p);
+  if (!list.length) return "";
+  const chip = (v) => {
+    const out = v.n <= 0;
+    const low = !out && v.n <= 5;
+    const color = out ? "var(--err)" : low ? "#A15C00" : "var(--muted, #6b6b6b)";
+    const bg = out ? "var(--err-bg)" : low ? "#FFF1D6" : "#F4F1EC";
+    return `<span style="display:inline-flex;gap:4px;align-items:center;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:10px;background:${bg};color:${color}">${esc(v.label)} · ${v.n}${out ? " · Out" : low ? " · Low" : ""}</span>`;
+  };
+  return `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${list.map(chip).join("")}</div>`;
+}
+
 async function uploadImage(picked) {
   // Shrunk first (long side 1000 px, JPEG): the original photo can be several MB and makes the app slow to show it.
   const file = await shrinkImage(picked, 1000, 0.82);
@@ -179,8 +197,9 @@ export function render(view) {
         if (q && !`${p.name} ${p.brand} ${p.sku}`.toLowerCase().includes(q)) return false;
         if (catFilter && ![p.categoryId, ...(p.extraCategoryIds || [])].includes(catFilter)) return false;
         const s = totalStock(p);
-        if (stockFilter === "low") return p.active !== false && s > 0 && s <= 5;
-        if (stockFilter === "out") return s <= 0;
+        // A product with sizes also shows under Out / Low when just one of its sizes is out / low, so it can be refilled.
+        if (stockFilter === "low") return p.active !== false && ((s > 0 && s <= 5) || sizeList(p).some((v) => v.n > 0 && v.n <= 5));
+        if (stockFilter === "out") return s <= 0 || sizeList(p).some((v) => v.n <= 0);
         if (stockFilter === "off") return p.active === false;
         return true;
       })
@@ -202,7 +221,7 @@ export function render(view) {
         return `<div class="row-card" data-id="${esc(p.id)}" tabindex="0" role="button"${s <= 0 ? ' style="background:#FFF8F7;border-color:#F3C9C2"' : ""}>
         ${img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy">` : '<div class="thumb ph"><i class="ti ti-photo"></i></div>'}
         <div><div class="t">${esc(p.name)} <span class="muted" style="font-weight:500">${esc(p.unit)}</span></div>
-          <div class="s">${esc(catName(p.categoryId) || "No category")}${p.brand ? " · " + esc(p.brand) : ""}${p.variants && p.variants.length > 1 ? ` · ${p.variants.length} sizes` : ""}</div></div>
+          <div class="s">${esc(catName(p.categoryId) || "No category")}${p.brand ? " · " + esc(p.brand) : ""}${p.variants && p.variants.length > 1 ? ` · ${p.variants.length} sizes` : ""}</div>${sizeChips(p)}</div>
         <div class="r"><b>${money(p.price)}</b>${p.mrp > p.price ? ` <s class="muted">${money(p.mrp)}</s>` : ""}
           <span class="badge ${s <= 0 ? "b-err" : s <= 5 ? "b-warn" : "b-ok"}">${s <= 0 ? "Out of stock" : "Stock " + s}</span>
           ${p.active === false ? '<span class="badge b-muted">Inactive</span>' : ""}
