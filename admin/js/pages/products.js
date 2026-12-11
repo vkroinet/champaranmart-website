@@ -288,7 +288,10 @@ export function render(view) {
         <div style="display:flex;gap:22px;flex-wrap:wrap;margin-bottom:8px">
           <label class="chk"><input type="checkbox" id="f-best" ${p.bestSeller ? "checked" : ""}> Best seller</label>
           <label class="chk"><input type="checkbox" id="f-hot" ${p.hotDeal ? "checked" : ""}> Hot deal</label>
-          <label class="chk"><input type="checkbox" id="f-act" ${p.active !== false ? "checked" : ""}> Active (visible)</label>
+        </div>
+        <div id="vis-card" style="display:flex;align-items:center;gap:12px;border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:12px">
+          <div style="flex:1"><div style="font-weight:700;font-size:14px">Show to customers</div><div class="hint" id="vis-hint" style="margin:2px 0 0"></div></div>
+          <label class="sw"><input type="checkbox" id="f-act" aria-label="Show to customers" ${p.active !== false ? "checked" : ""}><span></span></label>
         </div>
 
         <div class="sec-h">More sizes (variants)</div>
@@ -311,6 +314,22 @@ export function render(view) {
         .join("") || '<span class="hint">No other categories.</span>';
     }
     drawExtraCats();
+    // "Show to customers": the hint says what saving will do, and the card turns amber while it is off.
+    const paintVis = () => {
+      const on = $("#f-act", m.body).checked;
+      $("#vis-hint", m.body).textContent = on
+        ? existing
+          ? "Customers can see this product and order it."
+          : "The product is visible and can be ordered as soon as it is saved."
+        : existing
+          ? "Hidden from customers until you switch this on."
+          : "Saved as disabled. Customers can't see it until you enable it.";
+      const card = $("#vis-card", m.body);
+      card.style.background = on ? "" : "var(--warn-bg)";
+      card.style.borderColor = on ? "var(--border)" : "var(--warn)";
+    };
+    $("#f-act", m.body).onchange = paintVis;
+    paintVis();
     $("#f-cat", m.body).onchange = drawExtraCats;
     $("#extra-cats", m.body).onchange = (e) => {
       if (e.target.checked) extraSet.add(e.target.value);
