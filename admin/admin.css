@@ -247,3 +247,12 @@ textarea.in{min-height:84px;resize:vertical}
 @media (max-width:520px){.shop #shopLbl{display:none}.hero .st b{font-size:18px}}
 @media print{.side,.top,.mbar,.sheet,.toolbar,.md-f{display:none}}
 .attc[hidden],.live-list[hidden]{display:none}
+
+/* Order details: the customer's past orders */
+.hist-card{border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin:0 0 14px;background:var(--card)}
+.hist-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px;text-align:center}
+.hist-stats b{display:block;font-family:'Poppins',system-ui,sans-serif;font-size:18px}
+.hist-stats small{display:block;color:var(--muted);font-weight:700;font-size:11.5px}
+.hist-row{display:flex;gap:10px;align-items:center;padding:9px 4px;border-top:1px solid var(--border);cursor:pointer}
+.hist-row:hover,.hist-row:focus-visible{background:var(--surface)}
+@media (max-width:520px){.hist-stats b{font-size:15px}}
