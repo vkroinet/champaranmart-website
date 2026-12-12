@@ -247,6 +247,106 @@ export function render(view) {
   let openId = null;
   let detail = null;
   let agents = null;
+  // Past orders of the customer whose order is open (one read per customer, kept while this page is open).
+  const histCache = new Map(); // customerId -> array of orders, or null while loading
+  let histOpen = false;
+  let histAll = false;
+
+  /** An order by id: from the live list, or from a customer's loaded history (older than the live list's last 300). */
+  function findOrder(id) {
+    const live = orders.find((x) => x.id === id);
+    if (live) return live;
+    for (const list of histCache.values()) {
+      const hit = list && list.find((x) => x.id === id);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
+  /** The "Past orders" card: counts of this customer's other orders, and a list that opens on a click (admin only page). */
+  function paintHistory(o) {
+    const box = $("#hist", detail.body);
+    if (!box || !o.customerId) return;
+    const cid = o.customerId;
+    const cached = histCache.get(cid);
+    if (cached === undefined) {
+      histCache.set(cid, null);
+      getDocs(query(collection(db, "orders"), where("customerId", "==", cid)))
+        .then((snap) => {
+          histCache.set(cid, snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((x) => !isUnpaidOnline(x)));
+          if (detail && openId === o.id) paintHistory(o);
+        })
+        .catch(() => histCache.delete(cid));
+      return;
+    }
+    if (cached === null) return;
+    // Orders in the live list are newer than the one-time read, so they win.
+    const byId = new Map(cached.map((x) => [x.id, x]));
+    orders.forEach((x) => {
+      if (x.customerId === cid) byId.set(x.id, x);
+    });
+    byId.delete(o.id);
+    const past = [...byId.values()].sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+    if (!past.length) {
+      box.innerHTML = '<div class="hist-card"><b>Past orders</b><div class="hint" style="margin:6px 0 0">This is the customer\'s first order.</div></div>';
+      return;
+    }
+    const delivered = past.filter((x) => x.status === "delivered").length;
+    const cancelled = past.filter((x) => x.status === "cancelled").length;
+    const spent = past.filter((x) => x.status !== "cancelled").reduce((a, x) => a + (Number(x.totalAmount) || 0), 0);
+    const shown = histAll ? past : past.slice(0, 10);
+    const rows = shown
+      .map((x) => {
+        const its = x.items || [];
+        const names = its.slice(0, 2).map((i) => esc(i.name)).join(", ") + (its.length > 2 ? ` +${its.length - 2} more` : "");
+        return `<div class="hist-row" data-hid="${esc(x.id)}" tabindex="0" role="button">
+          <div style="flex:1;min-width:0"><div style="font-weight:700">#${esc(orderNo(x))}</div>
+            <div class="hint" style="margin:0">${esc(fmtDate(x.createdAt))} · ${esc(payLabel(x))}</div>
+            <div class="hint" style="margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${names}</div></div>
+          <span class="badge b-${esc(x.status)}">${esc(STATUS[x.status] || x.status)}</span>
+          <b>${money(x.totalAmount)}</b></div>`;
+      })
+      .join("");
+    box.innerHTML = `<div class="hist-card">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="flex:1"><i class="ti ti-history"></i> Past orders</b>
+        <button class="btn ghost sm" type="button" data-hist-toggle>${histOpen ? "Hide past orders" : "View past orders"}</button></div>
+      <div class="hist-stats">
+        <div><b>${past.length}</b><small>Orders</small></div>
+        <div><b style="color:var(--ok)">${delivered}</b><small>Delivered</small></div>
+        <div><b style="color:var(--err)">${cancelled}</b><small>Cancelled</small></div>
+        <div><b>${money(spent)}</b><small>Spent</small></div>
+      </div>
+      ${
+        histOpen
+          ? `<div class="hint" style="margin:10px 0 4px">Latest first. Click an order to open it.</div>${rows}${
+              past.length > 10
+                ? `<button class="btn ghost sm" type="button" data-hist-all style="margin-top:8px">${histAll ? "Show fewer" : `Show all ${past.length} orders`}</button>`
+                : ""
+            }`
+          : ""
+      }</div>`;
+    $("[data-hist-toggle]", box).onclick = () => {
+      histOpen = !histOpen;
+      paintHistory(o);
+    };
+    const all = $("[data-hist-all]", box);
+    if (all)
+      all.onclick = () => {
+        histAll = !histAll;
+        paintHistory(o);
+      };
+    $$("[data-hid]", box).forEach((row) => {
+      const go = () => {
+        const id = row.dataset.hid;
+        if (detail) detail.close();
+        openOrder(id);
+      };
+      row.onclick = go;
+      row.onkeydown = (e) => {
+        if (e.key === "Enter") go();
+      };
+    });
+  }
 
   view.innerHTML = `
     <div class="ph"><h1>Orders</h1></div>
@@ -340,7 +440,7 @@ export function render(view) {
   }
 
   async function drawDetail() {
-    const o = orders.find((x) => x.id === openId);
+    const o = findOrder(openId);
     if (!detail || !o) return;
     const ag = await loadAgents();
     if (!detail || openId !== o.id) return;
@@ -371,6 +471,7 @@ export function render(view) {
         ${Number(o.qrClaimedAt) > 0 ? `<dt>Customer said paid</dt><dd>${esc(fmtDate(o.qrClaimedAt))}</dd>` : ""}
         ${paidViaQr(o) && Number(o.paidAt) > 0 ? `<dt>Payment received</dt><dd>${esc(fmtDate(o.paidAt))}</dd>` : ""}
       </dl>
+      <div id="hist"></div>
       <div class="items">${(o.items || [])
         .map(
           (i, idx) => `<div class="it">${i.imageUrl ? `<img class="thumb" src="${esc(i.imageUrl)}" alt="">` : '<div class="thumb ph"><i class="ti ti-photo"></i></div>'}
@@ -428,6 +529,8 @@ export function render(view) {
       ${isQrOrder(o) && o.paymentStatus !== "paid" && o.status !== "cancelled" ? '<button class="btn ghost" type="button" data-received style="color:#1F7A3D;border-color:#1F7A3D"><i class="ti ti-circle-check"></i> Payment received</button>' : ""}
       ${o.status !== "cancelled" && o.status !== "delivered" ? '<button class="btn ghost" type="button" data-cancel style="color:var(--err)">Cancel order</button>' : ""}
       ${next ? `<button class="btn" type="button" data-next="${next}">${esc(pickup && next === "delivered" ? "Mark as collected" : NEXT_LABEL[next])}</button>` : ""}`;
+
+    paintHistory(o);
 
     // The photo the delivery boy took at hand-over. Only the path is stored on the order; Storage lets admins read it.
     const dp = $("#dphoto", detail.body);
@@ -512,9 +615,11 @@ export function render(view) {
   }
 
   function openOrder(id) {
-    const o = orders.find((x) => x.id === id);
+    const o = findOrder(id);
     if (!o) return;
     openId = id;
+    histOpen = false;
+    histAll = false;
     detail = modal({ title: `Order #${orderNo(o)}`, wide: true, onClose: () => { detail = null; openId = null; } });
     detail.body.innerHTML = '<div class="loading">Loading…</div>';
     drawDetail();
