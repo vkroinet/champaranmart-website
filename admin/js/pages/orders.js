@@ -240,6 +240,35 @@ function printBill(o) {
   }, 400);
 }
 
+/** "42 min", "1 hr 5 min", "2 hr", "1 d 3 hr" (under a minute counts as 1 minute). */
+function durText(ms) {
+  const total = Math.max(1, Math.floor(ms / 60000));
+  const d = Math.floor(total / 1440);
+  const h = Math.floor(total / 60) % 24;
+  const m = total % 60;
+  if (d > 0) return h > 0 ? `${d} d ${h} hr` : `${d} d`;
+  if (h > 0) return m > 0 ? `${h} hr ${m} min` : `${h} hr`;
+  return `${m} min`;
+}
+
+/** The two time boxes of an order card: Ordered, and Delivered (with how long it took). Old delivered orders without a saved
+ * delivery time show only the Ordered box; cancelled ones say "Cancelled" (the moment of cancelling is not stored). */
+function timesHtml(o) {
+  const delivered = o.status === "delivered";
+  const at = Number(o.deliveredAt) || 0;
+  const created = Number(o.createdAt) || 0;
+  const ordered = `<div class="tbx"><small>Ordered</small><b>${esc(fmtDate(o.createdAt))}</b></div>`;
+  if (delivered && at <= 0) return `<div class="tbxs">${ordered}</div>`;
+  if (delivered) {
+    const took = at - created;
+    return `<div class="tbxs">${ordered}<div class="tbx done"><small>Delivered</small><b>${esc(fmtDate(at))}</b>${
+      took > 0 ? `<span class="took">took ${esc(durText(took))}</span>` : ""
+    }</div></div>`;
+  }
+  const text = o.status === "cancelled" ? "Cancelled" : "Not delivered yet";
+  return `<div class="tbxs">${ordered}<div class="tbx"><small>Delivered</small><b class="none">${text}</b></div></div>`;
+}
+
 export function render(view) {
   let orders = [];
   let filter = "all";
@@ -419,7 +448,8 @@ export function render(view) {
         return `<div class="row-card" data-id="${esc(o.id)}" tabindex="0" role="button" style="background:${col[1]};border-color:${col[0]}33">
         <i class="ti ti-receipt-2" style="font-size:22px;color:${col[0]}"></i>
         <div><div class="t">#${orderNo(o)} · ${esc(o.customerName || "Customer")}${tags}</div>
-          <div class="s">${(o.items || []).length} ${(o.items || []).length === 1 ? "item" : "items"} · ${esc(fmtDate(o.createdAt))}</div></div>
+          <div class="s">${(o.items || []).length} ${(o.items || []).length === 1 ? "item" : "items"}</div>
+          ${timesHtml(o)}</div>
         <div class="r"><b>${money(o.totalAmount)}</b>
           ${paidOnline(o) || paidViaQr(o) ? "" : `<span class="badge b-muted">${esc(payLabel(o))}</span>`}
           <span class="badge" style="background:${col[0]};color:#fff">${esc(STATUS[o.status] || o.status)}</span></div>
