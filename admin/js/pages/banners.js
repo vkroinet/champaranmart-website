@@ -1,6 +1,13 @@
 import { db, storage, collection, onSnapshot, doc, setDoc, updateDoc, deleteDoc, writeBatch, storageRef, uploadBytes, getDownloadURL, deleteObject } from "../fb.js";
 import { $, $$, esc, modal, confirmBox, toast, errMsg, busy } from "../ui.js";
 
+// The single moving line of text under the Home banner. Firestore: settings/homeStrip { enabled, text, speed }. No document
+// means ON with the default text at normal speed. The app reads it live, so a change shows to customers at once.
+const STRIP_DEFAULT = "Hot deals today · Limited stock · Order now";
+const STRIP_SPEEDS = [["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"]];
+const STRIP_BASE_SECS = { slow: 18, normal: 10, fast: 6 }; // seconds for the preview to cross, per speed
+const stripRef = () => doc(db, "settings", "homeStrip");
+
 const HERO = "hero";
 const SECONDARY = "secondary";
 const ASPECT = 2.2; // width : height, same as the app (BANNER_ASPECT_RATIO)
@@ -56,12 +63,127 @@ export function render(view) {
   view.innerHTML = `
     <div class="ph"><h1>Banners</h1><div class="sp"></div><button class="btn" id="add" type="button"><i class="ti ti-plus"></i> New banner</button></div>
     <p class="hint" style="margin:-8px 0 16px;max-width:640px">Banners rotate on the Home page of the app, and can also sit on a category's page (above or below its products). Use a wide photo, about ${OUT_W} × ${OUT_H} px. Other shapes are cropped from the centre.</p>
+    <div id="strip"></div>
     <div id="body"><div class="loading">Loading banners…</div></div>`;
+
+  // ---- Moving text strip card ----
+  let strip = { enabled: true, text: STRIP_DEFAULT, speed: "normal" };
+  let stripGot = false;
+  let stripEditing = false; // while the admin types, an incoming snapshot must not overwrite the box
+
+  function stripPreview(text, speed) {
+    const t = (text || "").replace(/\s+/g, " ").trim();
+    const el = $("#sp-trk", view);
+    if (!el) return;
+    if (!t) {
+      el.innerHTML = "";
+      return;
+    }
+    const one = `<span>${esc(t)}</span><i class="ti ti-flame" aria-hidden="true"></i>`;
+    const four = one.repeat(4);
+    el.innerHTML = four + four;
+    el.style.animationDuration = (STRIP_BASE_SECS[speed] || 10) * Math.max(1, Math.min(3, t.length / 30)) + "s";
+  }
+
+  function drawStrip() {
+    if (!stripGot) return;
+    const box = $("#strip", view);
+    const status = !strip.enabled ? "OFF: hidden from customers" : strip.text.trim() ? "ON: customers can see it" : "ON, but no text: not shown to customers";
+    if (!$("#sp-text", view)) {
+      box.innerHTML = `
+        <div class="card" style="max-width:640px;margin:0 0 18px">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div style="flex:1;min-width:0"><h2 style="font-size:17px;margin:0">Moving text strip</h2>
+              <div class="hint" style="margin:2px 0 0">One line of moving text just under the Home banner in the app.</div></div>
+            <label class="sw" title="Show the strip in the app"><input type="checkbox" id="sp-on" aria-label="Show the moving strip in the app"><span></span></label>
+          </div>
+          <div class="field" style="margin-top:14px"><label class="f" for="sp-text">Text on the strip</label>
+            <input class="in" id="sp-text" maxlength="120" placeholder="${esc(STRIP_DEFAULT)}"></div>
+          <div class="field"><label class="f">Speed</label>
+            <div class="chips" id="sp-speed">${STRIP_SPEEDS.map(([k, t]) => `<button type="button" class="chip" data-speed="${k}">${t}</button>`).join("")}</div></div>
+          <div class="field"><label class="f">Preview</label>
+            <div class="strip-prev"><div class="strip-trk" id="sp-trk"></div></div></div>
+          <div class="hint" id="sp-status" style="margin:6px 0 10px"></div>
+          <button class="btn" id="sp-save" type="button"><i class="ti ti-device-floppy"></i> Save text and speed</button>
+        </div>`;
+    }
+    $("#sp-on", view).checked = strip.enabled;
+    if (!stripEditing) {
+      $("#sp-text", view).value = strip.text;
+      $$("#sp-speed .chip", view).forEach((c) => c.classList.toggle("on", c.dataset.speed === strip.speed));
+      stripPreview(strip.text, strip.speed);
+    }
+    $("#sp-status", view).textContent = "Status: " + status;
+  }
+
+  const pickedSpeed = () => (($("#sp-speed .chip.on", view) || {}).dataset || {}).speed || "normal";
+
+  view.addEventListener("input", (e) => {
+    if (!e.target.matches("#sp-text")) return;
+    stripEditing = true;
+    stripPreview(e.target.value, pickedSpeed());
+  });
+  view.addEventListener("click", async (e) => {
+    const sp = e.target.closest("#sp-speed [data-speed]");
+    if (sp) {
+      stripEditing = true;
+      $$("#sp-speed .chip", view).forEach((c) => c.classList.toggle("on", c === sp));
+      stripPreview($("#sp-text", view).value, sp.dataset.speed);
+      return;
+    }
+    const save = e.target.closest("#sp-save");
+    if (save) {
+      const text = $("#sp-text", view).value.replace(/\s+/g, " ").trim().slice(0, 120);
+      if (!text) return toast("Enter the text for the strip", "err");
+      await busy(save, async () => {
+        try {
+          await setDoc(stripRef(), { text, speed: pickedSpeed() }, { merge: true });
+          stripEditing = false;
+          toast("Strip saved");
+        } catch (err) {
+          toast(errMsg(err), "err");
+        }
+      });
+    }
+  });
+  view.addEventListener("change", async (e) => {
+    if (!e.target.matches("#sp-on")) return;
+    const t = e.target;
+    try {
+      await setDoc(stripRef(), { enabled: t.checked }, { merge: true });
+      toast(t.checked ? "Moving strip is ON" : "Moving strip is OFF");
+    } catch (err) {
+      t.checked = !t.checked;
+      toast(errMsg(err), "err");
+    }
+  });
+  const unsubStrip = onSnapshot(
+    stripRef(),
+    (s) => {
+      const d = s.exists() ? s.data() : {};
+      strip = {
+        enabled: d.enabled !== false,
+        text: typeof d.text === "string" ? d.text : STRIP_DEFAULT,
+        speed: ["slow", "normal", "fast"].includes(d.speed) ? d.speed : "normal"
+      };
+      stripGot = true;
+      drawStrip();
+    },
+    () => {
+      $("#strip", view).innerHTML = "";
+    }
+  );
 
   const label = (b, i) => b.title || `Banner ${i + 1}`;
   // A category banner says which category it is on (the name saved with it, else looked up by id).
   const catNameOf = (b) => b.categoryName || (categories.find((c) => c.id === b.categoryId) || {}).name || "";
   const whereOf = (b) => (isCat(b.placement) ? `Category: ${catNameOf(b) || "(none chosen)"}` : "");
+  // Where a tap leads: the linked category's name (saved with the banner, else looked up by id), or nothing.
+  const linkOf = (b) => {
+    if (!b.linkCategoryId) return "";
+    const n = b.linkCategoryName || (categories.find((c) => c.id === b.linkCategoryId) || {}).name || "";
+    return `Opens: ${n || "a category"}`;
+  };
 
   function draw() {
     if (!got) return;
@@ -80,7 +202,9 @@ export function render(view) {
                   (b, i) => `<div class="row-card" data-id="${esc(b.id)}" data-place="${key}" tabindex="0" role="button" style="grid-template-columns:auto auto 1fr auto">
           <span class="dragh" draggable="true" title="Drag to change the order" aria-label="Drag to change the order" style="cursor:grab;color:var(--muted);font-size:20px;padding:6px 2px;touch-action:none"><i class="ti ti-grip-vertical"></i></span>
           ${b.imageUrl ? `<img class="thumb" style="width:110px;height:50px;object-fit:cover" src="${esc(b.imageUrl)}" alt="" loading="lazy">` : `<div class="thumb ph" style="width:110px;height:50px"><i class="ti ti-photo"></i></div>`}
-          <div><div class="t">${esc(label(b, i))}</div><div class="s">${esc(b.subtitle || whereOf(b))}${b.active === false ? (b.subtitle || whereOf(b) ? " · " : "") + "Hidden in the app" : ""}</div></div>
+          <div><div class="t">${esc(label(b, i))}</div><div class="s">${esc(b.subtitle || whereOf(b))}${b.active === false ? (b.subtitle || whereOf(b) ? " · " : "") + "Hidden in the app" : ""}</div>${
+            linkOf(b) ? `<div class="s" style="color:var(--brand);font-weight:600">${esc(linkOf(b))}</div>` : ""
+          }</div>
           <div class="r"><button class="btn ghost sm" type="button" data-mv="${esc(b.id)}" data-dir="-1" title="Move earlier" aria-label="Move earlier" ${i === 0 ? "disabled" : ""}><i class="ti ti-arrow-up"></i></button>
             <button class="btn ghost sm" type="button" data-mv="${esc(b.id)}" data-dir="1" title="Move later" aria-label="Move later" ${i === list.length - 1 ? "disabled" : ""}><i class="ti ti-arrow-down"></i></button>
             <label class="sw" title="Show in the app"><input type="checkbox" data-sw="${esc(b.id)}" ${b.active !== false ? "checked" : ""} aria-label="Show this banner in the app"><span></span></label></div></div>`
@@ -111,6 +235,12 @@ export function render(view) {
           .map((c) => `<option value="${esc(c.id)}" ${b.categoryId === c.id ? "selected" : ""}>${esc(c.name || "Category")}</option>`)
           .join("")}</select>
         <p class="hint" style="margin:6px 0 0">The banner appears only on this category's page. Customers swipe through all the banners you add for it.</p></div>
+      <div class="field"><label class="f" for="b-link">Opens category when tapped (optional)</label>
+        <select class="in" id="b-link"><option value="">No category (show the image)</option>${categories
+          .filter((c) => c.active !== false || c.id === b.linkCategoryId)
+          .map((c) => `<option value="${esc(c.id)}" ${b.linkCategoryId === c.id ? "selected" : ""}>${esc(c.name || "Category")}</option>`)
+          .join("")}</select>
+        <p class="hint" style="margin:6px 0 0">When a customer taps this banner, the app opens this category. With no category, the banner opens full screen as before.</p></div>
       <p class="err-line" id="berr" role="alert"></p>`;
     // The category list is only needed for the two "category page" choices.
     $("#b-place", m.body).onchange = (e) => {
@@ -172,6 +302,9 @@ export function render(view) {
           return;
         }
         const catName = catId ? (categories.find((c) => c.id === catId) || {}).name || "" : "";
+        // The category a tap on this banner opens ("" = none: the banner just opens full screen).
+        const linkId = $("#b-link", m.body).value;
+        const linkName = linkId ? (categories.find((c) => c.id === linkId) || {}).name || "" : "";
         try {
           let url = b.imageUrl;
           if (blob) {
@@ -188,7 +321,9 @@ export function render(view) {
             placement: place,
             // Only a category-page banner has a category; a banner moved back to Home gets it cleared.
             categoryId: catId,
-            categoryName: catName
+            categoryName: catName,
+            linkCategoryId: linkId,
+            linkCategoryName: linkName
           };
           if (!existing) Object.assign(data, { bgColorHex: "#E63946", active: true, order: Date.now() });
           await setDoc(ref, data, { merge: true });
@@ -339,6 +474,7 @@ export function render(view) {
   return () => {
     unsub();
     unsubCats();
+    unsubStrip();
     $$(".md-ov").forEach((o) => o.remove());
     document.body.classList.remove("noscroll");
   };
