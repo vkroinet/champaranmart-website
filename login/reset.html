@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Set or forgot password | Champaran Mart</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/login/auth.css?v=1">
+</head>
+<body>
+<nav>
+  <div class="wrap row">
+    <a href="/" class="brand-mark"><img src="/favicon-96.png" alt="" width="34" height="34"><span>Champaran Mart</span></a>
+    <ul class="navlinks">
+      <li class="hide-sm"><a href="/">Home</a></li>
+      <li class="hide-sm"><a href="/#contact">Contact</a></li>
+      <li><a class="navlogin" href="/login/">Login</a></li>
+    </ul>
+  </div>
+</nav>
+
+<div class="page">
+  <main class="card">
+    <a class="back" href="/login/">&larr; Back to login</a>
+    <img class="logo" src="/logo-circle-512.png" alt="Champaran Mart" width="64" height="64">
+    <h1>Set or forgot password</h1>
+    <p class="sub">Enter the name and village saved in your profile, then choose a new password.</p>
+
+    <form id="f" novalidate>
+      <div class="field"><label for="mobile">Mobile Number</label>
+        <div class="phone"><span>+91</span><input id="mobile" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="Mobile Number"></div>
+      </div>
+      <div class="field"><label for="name">Your name (as saved in your profile)</label><input id="name" autocomplete="name" placeholder="Full Name"></div>
+      <div class="field"><label for="village">Your village (if saved in your profile)</label><select id="village"></select><p class="hint" id="vnote"></p></div>
+      <div class="field" id="otherWrap" hidden><label for="other">Type your village name</label><input id="other" placeholder="Type your village name" autocapitalize="words"></div>
+      <div class="field"><label for="pw">New password</label>
+        <div class="pw"><input id="pw" type="password" autocomplete="new-password" placeholder="At least 6 characters"><button class="eye" type="button" id="eye" aria-label="Show password">Show</button></div>
+      </div>
+      <div class="field"><label for="email">Email (optional)</label><input id="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="name@email.com"></div>
+      <p class="msg" id="msg" role="alert"></p>
+      <button class="btn" id="go" type="submit">Save password and log in</button>
+      <p class="mismatch">Details not matching? Call us and we will help</p>
+      <div class="help">
+        <a class="pill" href="tel:+919128131544" aria-label="Call support on +91 91281 31544"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>Help</a>
+        <a class="pp" href="/privacy-policy.html">Read our Privacy Policy</a>
+      </div>
+    </form>
+  </main>
+</div>
+
+<script type="module">
+import { auth, db, functions, signInWithEmailAndPassword, signOut, onAuthStateChanged, httpsCallable, doc, getDoc } from "/admin/js/fb.js";
+import { $, MSG, say, isEmail, plausibleMobile, errorText, bindName, bindMobile, bindEye, villagePicker } from "/login/auth.js?v=1";
+
+let working = false;
+
+bindName($("name"));
+bindMobile($("mobile"));
+bindEye($("eye"), $("pw"));
+const village = villagePicker($("village"), $("otherWrap"), $("other"), $("vnote"));
+["name", "mobile", "email", "other", "pw"].forEach((id) => $(id).addEventListener("input", () => say($("msg"), "")));
+$("village").addEventListener("change", () => say($("msg"), ""));
+
+$("f").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const digits = $("mobile").value.replace(/\D/g, "").slice(-10);
+  const name = $("name").value.trim(), newPassword = $("pw").value, email = $("email").value.trim().toLowerCase();
+  const picked = village.selected, other = village.otherName;
+
+  // The same checks, in the same order, as the app. The village is only needed when the profile has one saved (the server decides).
+  const problem =
+    !plausibleMobile(digits) ? MSG.phone :
+    !name ? "Please enter your name" :
+    village.chosen && !picked && !other ? "Please enter your village name" :
+    newPassword.length < 6 ? MSG.password :
+    email && !isEmail(email) ? MSG.email : null;
+  if (problem) return say($("msg"), problem);
+
+  const btn = $("go");
+  btn.disabled = true; btn.textContent = "Saving…"; say($("msg"), "");
+  working = true;
+  try {
+    const r = await httpsCallable(functions, "customerResetPassword")({
+      phone: digits, name, village: picked ? picked.name : other, villageId: picked ? picked.id : "", newPassword, email
+    });
+    const loginEmail = r.data && r.data.loginEmail;
+    if (!loginEmail) throw new Error("no login");
+    const cred = await signInWithEmailAndPassword(auth, loginEmail, newPassword);
+    const snap = await getDoc(doc(db, "users", cred.user.uid));
+    if (!snap.exists()) { await signOut(auth); return say($("msg"), MSG.noAccount); }
+    if (snap.data().role !== "customer") { await signOut(auth); return say($("msg"), MSG.staff); }
+    location.replace("/login/");
+  } catch (e) {
+    console.error(e);
+    say($("msg"), errorText(e));
+  } finally {
+    working = false;
+    btn.disabled = false; btn.textContent = "Save password and log in";
+  }
+});
+
+// Already signed in: nothing to reset here.
+onAuthStateChanged(auth, (user) => { if (user && !working) location.replace("/login/"); });
+</script>
+</body>
+</html>

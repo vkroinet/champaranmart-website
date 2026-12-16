@@ -210,9 +210,8 @@ $("p-cust").addEventListener("submit", async (ev) => {
   }
 });
 
-// The next steps: these two pages are built after the login page.
-$("forgot").onclick = () => say($("msg"), "Set or forgot password is coming next on the website. For now, please use the app.", true);
-$("create").onclick = () => say($("msg"), "Create account is coming next on the website. For now, please use the app.", true);
+$("forgot").onclick = () => { location.href = "/login/reset"; };
+$("create").onclick = () => { location.href = "/login/create"; };
 
 // ---- Signed-in customer: a short welcome until the shop pages exist --------------------------------------------------
 function showWelcome(profile) {

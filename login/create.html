@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>Create account | Champaran Mart</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/login/auth.css?v=1">
+</head>
+<body>
+<nav>
+  <div class="wrap row">
+    <a href="/" class="brand-mark"><img src="/favicon-96.png" alt="" width="34" height="34"><span>Champaran Mart</span></a>
+    <ul class="navlinks">
+      <li class="hide-sm"><a href="/">Home</a></li>
+      <li class="hide-sm"><a href="/#contact">Contact</a></li>
+      <li><a class="navlogin" href="/login/">Login</a></li>
+    </ul>
+  </div>
+</nav>
+
+<div class="page">
+  <main class="card">
+    <a class="back" href="/login/">&larr; Back to login</a>
+    <img class="logo" src="/logo-circle-512.png" alt="Champaran Mart" width="64" height="64">
+    <h1>Create account</h1>
+    <p class="sub">Delivery calls this mobile number, so please enter it correctly.</p>
+
+    <form id="f" novalidate>
+      <div class="field"><label for="name">Full Name</label><input id="name" autocomplete="name" placeholder="Full Name"></div>
+      <div class="field"><label for="mobile">Mobile number (required)</label>
+        <div class="phone"><span>+91</span><input id="mobile" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="Mobile Number"></div>
+      </div>
+      <div class="field"><label for="email">Email (optional)</label><input id="email" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="name@email.com">
+        <p class="hint">Add your email too, so you can log in with it as well.</p></div>
+      <div class="field"><label for="village">Village Name</label><select id="village"></select><p class="hint" id="vnote"></p></div>
+      <div class="field" id="otherWrap" hidden><label for="other">Type your village name</label><input id="other" placeholder="Type your village name" autocapitalize="words"></div>
+      <div class="field"><label for="pw">Create a password</label>
+        <div class="pw"><input id="pw" type="password" autocomplete="new-password" placeholder="At least 6 characters"><button class="eye" type="button" id="eye" aria-label="Show password">Show</button></div>
+      </div>
+      <p class="msg" id="msg" role="alert"></p>
+      <button class="btn" id="go" type="submit">Create account</button>
+      <p class="consent">By creating an account you agree to our <a href="/privacy-policy.html">Privacy Policy</a></p>
+      <div class="help">
+        <a class="pill" href="tel:+919128131544" aria-label="Call support on +91 91281 31544"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>Help</a>
+      </div>
+    </form>
+  </main>
+</div>
+
+<script type="module">
+import { auth, db, functions, signInWithEmailAndPassword, signOut, onAuthStateChanged, httpsCallable, doc, setDoc, collection } from "/admin/js/fb.js";
+import { $, MSG, say, isEmail, plausibleMobile, isValidName, errorText, bindName, bindMobile, bindEye, villagePicker } from "/login/auth.js?v=1";
+
+const UNLISTED_VILLAGE_ID = "unlisted";
+let working = false;
+
+bindName($("name"));
+bindMobile($("mobile"));
+bindEye($("eye"), $("pw"));
+const village = villagePicker($("village"), $("otherWrap"), $("other"), $("vnote"));
+["name", "mobile", "email", "village", "other", "pw"].forEach((id) => $(id).addEventListener("input", () => say($("msg"), "")));
+$("village").addEventListener("change", () => say($("msg"), ""));
+
+$("f").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const name = $("name").value, digits = $("mobile").value.replace(/\D/g, "").slice(-10);
+  const email = $("email").value.trim().toLowerCase(), password = $("pw").value;
+  const picked = village.selected, other = village.otherName;
+
+  // The same checks, in the same order, as the app.
+  const problem =
+    !name.trim() ? "Please enter your name" :
+    !isValidName(name) ? "Please enter your name using letters only." :
+    !plausibleMobile(digits) ? MSG.phone :
+    email && !isEmail(email) ? MSG.email :
+    !village.chosen ? "Please select your village" :
+    !picked && !other ? "Please enter your village name" :
+    password.length < 6 ? MSG.password : null;
+  if (problem) return say($("msg"), problem);
+
+  const btn = $("go");
+  btn.disabled = true; btn.textContent = "Creating…"; say($("msg"), "");
+  working = true;
+  try {
+    // 1. The login is made on the server (it knows about half-finished sign-ups), then we sign in with it.
+    const r = await httpsCallable(functions, "customerSignUp")({ phone: digits, password, email });
+    const loginEmail = r.data && r.data.loginEmail;
+    if (!loginEmail) throw new Error("no login");
+    const cred = await signInWithEmailAndPassword(auth, loginEmail, password);
+    const uid = cred.user.uid;
+
+    // 2. The profile, exactly as the app saves it.
+    const villageName = picked ? picked.name : other;
+    const phone = "+91" + digits;
+    const profile = {
+      uid, name: name.trim(), email, phone, role: "customer",
+      address: { line1: "", city: "", pincode: "", lat: 0, lng: 0 },
+      village: villageName, villageId: picked ? picked.id : UNLISTED_VILLAGE_ID,
+      photoUrl: "", fcmToken: "", offersEnabled: true, freeDelivery: false, lastReminderAt: 0, reminderCount: 0,
+      createdAt: Date.now()
+    };
+    try {
+      await setDoc(doc(db, "users", uid), profile);
+    } catch (e) {
+      console.error(e);
+      await signOut(auth); // start clean: the next try reuses this half-made login
+      return say($("msg"), "Your profile could not be saved. Please try again.");
+    }
+    // 3. A village that isn't on the list becomes a request the admin can see (best effort).
+    if (!picked) {
+      try {
+        const ref = doc(collection(db, "villageRequests"));
+        await setDoc(ref, { id: ref.id, name: villageName, uid, phone, createdAt: Date.now() });
+      } catch (e) { console.error(e); }
+    }
+    location.replace("/login/");
+  } catch (e) {
+    console.error(e);
+    say($("msg"), errorText(e));
+  } finally {
+    working = false;
+    btn.disabled = false; btn.textContent = "Create account";
+  }
+});
+
+// Already signed in: nothing to create here.
+onAuthStateChanged(auth, (user) => { if (user && !working) location.replace("/login/"); });
+</script>
+</body>
+</html>
