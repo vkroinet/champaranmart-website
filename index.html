@@ -39,21 +39,21 @@
 <style>
   :root{
     --ink:#1A1523; --muted:#6B6478; --paper:#FFFDF9; --surface:#FFF1EC;
-    --brand:#D6304A; --brand-dark:#9A1B26; --accent:#FFB020; --border:#EFE1DC;
+    --brand:#D6304A; --on-brand:#FFFFFF; --brand-dark:#9A1B26; --accent:#FFB020; --border:#EFE1DC;
     --card:#FFFFFF;
     color-scheme: light;
   }
   @media (prefers-color-scheme: dark){
     :root:not([data-theme="light"]){
       --ink:#F5F1EC; --muted:#C9C2D6; --paper:#150F19; --surface:#241A22;
-      --brand:#FF6B84; --brand-dark:#FF95A6; --accent:#FFC65C; --border:#3A2C36;
+      --brand:#FF6B84; --on-brand:#2A0A12; --brand-dark:#FF95A6; --accent:#FFC65C; --border:#3A2C36;
       --card:#1F1720;
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"]{
     --ink:#F5F1EC; --muted:#C9C2D6; --paper:#150F19; --surface:#241A22;
-    --brand:#FF6B84; --brand-dark:#FF95A6; --accent:#FFC65C; --border:#3A2C36;
+    --brand:#FF6B84; --on-brand:#2A0A12; --brand-dark:#FF95A6; --accent:#FFC65C; --border:#3A2C36;
     --card:#1F1720;
     color-scheme: dark;
   }
@@ -77,7 +77,7 @@
   .muted{color:var(--muted);}
   .btn{
     display:inline-flex; align-items:center; gap:8px;
-    background:var(--brand); color:#fff; font-weight:700;
+    background:var(--brand); color:var(--on-brand); font-weight:700;
     padding:13px 22px; border-radius:10px; text-decoration:none;
     border:none; cursor:pointer; font-size:15px; font-family:inherit;
   }
@@ -111,8 +111,8 @@
     color:var(--muted); text-decoration:none; font-weight:700; font-size:14px;
   }
   .navlinks a:hover{color:var(--brand);}
-  .navlinks a.navlogin{background:var(--brand); color:#fff; padding:7px 18px; border-radius:999px;}
-  .navlinks a.navlogin:hover{color:#fff; filter:brightness(.93);}
+  .navlinks a.navlogin{background:var(--brand); color:var(--on-brand); padding:7px 18px; border-radius:999px;}
+  .navlinks a.navlogin:hover{color:var(--on-brand); filter:brightness(.93);}
   .navtoggle{display:none;}
 
   /* Hero */
@@ -149,7 +149,7 @@
   .step::before{
     counter-increment:step; content:counter(step);
     position:absolute; top:0; left:0; width:32px; height:32px; border-radius:50%;
-    background:var(--brand); color:#fff; font-weight:800; font-size:14px;
+    background:var(--brand); color:var(--on-brand); font-weight:800; font-size:14px;
     display:flex; align-items:center; justify-content:center;
     font-family:'Poppins',system-ui,sans-serif;
   }
