@@ -1,5 +1,5 @@
 import {
-  db, auth, storage, storageRef, getDownloadURL, collection, query, orderBy, limit, onSnapshot, doc, updateDoc, runTransaction, increment, getDocs, where
+  db, auth, storage, storageRef, getDownloadURL, collection, query, orderBy, limit, onSnapshot, doc, updateDoc, runTransaction, increment, getDocs, getDoc, where
 } from "../fb.js";
 import { $, $$, esc, money, fmtDate, modal, confirmBox, toast, errMsg, busy, waLink } from "../ui.js";
 import { isUnpaidOnline } from "./dashboard.js";
@@ -67,21 +67,51 @@ function qrTag(o) {
 const REASONS = { out_of_stock: "Out of stock", not_fresh: "Not fresh today", price_changed: "Price changed" };
 const reasonLabel = (r) => REASONS[r] || REASONS.out_of_stock;
 const canChangeItems = (o) => (o.status === "placed" || o.status === "packed") && !isUnpaidOnline(o);
-const paidOnline = (o) => o.paymentMethod === "UPI" && o.paymentStatus === "paid";
+const paidOnline = (o) => (o.paymentMethod === "UPI" && o.paymentStatus === "paid") || paidViaQr(o);
+// Fees in force now (settings/fees, same defaults as the app's FeeSettings). With fewer items an order may owe a delivery fee.
+const FEE_DEFAULTS = { deliveryFee: 25, freeDeliveryAbove: 99 };
+/**
+ * The delivery fee that starts to apply when [removedAmount] of items leaves the order: only a standard delivery that had none
+ * (the items were worth the free-delivery limit), for a customer without the "free delivery" switch, when what is left is below
+ * the limit. An order paid online cannot be asked for more money, so the fee is taken out of the refund (never more than the
+ * removed amount). Same rule as the app (deliveryFeeToAddOnRemoval in Order.kt).
+ */
+function feeToAdd(order, removedAmount, fees, customerFree) {
+  if ((order.deliveryType || "standard") !== "standard" || Number(order.deliveryFee) > 0 || customerFree) return 0;
+  const fee = Number(fees.deliveryFee);
+  if (!(fee > 0)) return 0;
+  const remaining = itemsTotal(order) - removedAmount;
+  if (remaining >= Number(fees.freeDeliveryAbove)) return 0;
+  return paidOnline(order) ? Math.min(fee, Math.max(0, removedAmount)) : fee;
+}
+const feesFrom = (snap) => ({ ...FEE_DEFAULTS, ...(snap && snap.exists() ? snap.data() : {}) });
+/** Fees + the customer's free-delivery switch, for the dialog's preview (the transaction reads them again). */
+async function loadFeeContext(o) {
+  try {
+    const [fs, us] = await Promise.all([
+      getDoc(doc(db, "settings", "fees")),
+      o.customerId ? getDoc(doc(db, "users", o.customerId)) : Promise.resolve(null)
+    ]);
+    return { fees: feesFrom(fs), free: !!(us && us.exists() && us.data().freeDelivery === true) };
+  } catch (e) {
+    return { fees: { ...FEE_DEFAULTS }, free: false };
+  }
+}
 const rupee = (n) => {
   const v = Math.round((Number(n) || 0) * 100) / 100;
   return Number.isInteger(v) ? String(v) : v.toFixed(2);
 };
 
 /** The message drafted for the customer; the admin can edit it before sending. */
-function removeMessage(o, item, reason) {
+function removeMessage(o, item, reason, addedFee = 0, freeAbove = 0) {
   const amount = (Number(item.price) || 0) * qtyOf(item);
-  const newTotal = Math.max(0, (Number(o.totalAmount) || 0) - amount);
+  const newTotal = Math.max(0, (Number(o.totalAmount) || 0) - amount + addedFee);
   const name = String(o.customerName || "").trim() || "ग्राहक";
   const why =
     reason === "not_fresh" ? "आज ताज़ा नहीं मिल पाया" : reason === "price_changed" ? "का रेट बदल गया है" : "अभी स्टॉक में नहीं है";
   const msg = `नमस्ते ${name} जी, आपके ऑर्डर #${orderNo(o)} में "${item.name}" ${why}, इसलिए उसे हटा दिया गया है। बाकी सामान समय पर पहुँचेगा। नया कुल: ₹${rupee(newTotal)}। असुविधा के लिए खेद है।`;
-  return paidOnline(o) ? `${msg} ₹${rupee(amount)} आपके खाते में वापस भेज दिए जाएँगे।` : msg;
+  const withFee = addedFee > 0 ? `${msg} बाकी सामान ₹${rupee(freeAbove)} से कम का रह गया है, इसलिए ₹${rupee(addedFee)} डिलीवरी चार्ज लगेगा।` : msg;
+  return paidOnline(o) ? `${withFee} ₹${rupee(amount - addedFee)} आपके खाते में वापस भेज दिए जाएँगे।` : withFee;
 }
 
 async function removeItem(o, index, line, reason, message) {
@@ -90,6 +120,9 @@ async function removeItem(o, index, line, reason, message) {
     const os = await tx.get(ref);
     if (!os.exists()) throw new Error("Order not found.");
     const order = os.data();
+    // Reads first (a transaction may not read after it writes): the fees now, and the customer's free-delivery switch.
+    const feeSnap = await tx.get(doc(db, "settings", "fees"));
+    const userSnap = order.customerId ? await tx.get(doc(db, "users", order.customerId)) : null;
     if (!canChangeItems(order)) throw new Error("This order can no longer be changed.");
     const items = Array.isArray(order.items) ? order.items : [];
     const cur = items[index];
@@ -99,6 +132,7 @@ async function removeItem(o, index, line, reason, message) {
     if (items.length <= 1) throw new Error("This is the last item. Cancel the order instead.");
     const now = Date.now();
     const amount = (Number(cur.price) || 0) * qtyOf(cur);
+    const addedFee = feeToAdd(order, amount, feesFrom(feeSnap), !!(userSnap && userSnap.exists() && userSnap.data().freeDelivery === true));
     const removed = {
       productId: cur.productId || "", name: cur.name || "", unit: cur.unit || "", price: Number(cur.price) || 0,
       qty: qtyOf(cur), imageUrl: cur.imageUrl || "", variantId: cur.variantId || "", reason, message, removedAt: now
@@ -106,11 +140,12 @@ async function removeItem(o, index, line, reason, message) {
     const upd = {
       items: items.filter((_, i) => i !== index),
       removedItems: [...(Array.isArray(order.removedItems) ? order.removedItems : []), removed],
-      totalAmount: Math.max(0, (Number(order.totalAmount) || 0) - amount),
+      totalAmount: Math.max(0, (Number(order.totalAmount) || 0) - amount + addedFee),
       updatedAt: now
     };
+    if (addedFee > 0) upd.deliveryFee = addedFee;
     if (paidOnline(order)) {
-      upd.refundDue = (Number(order.refundDue) || 0) + amount;
+      upd.refundDue = (Number(order.refundDue) || 0) + (amount - addedFee);
       upd.refundStatus = "pending";
     }
     tx.update(ref, upd);
@@ -118,9 +153,11 @@ async function removeItem(o, index, line, reason, message) {
 }
 
 /** The pop-up: pick the reason, check or edit the message, send. */
-function openRemoveDialog(o, index, item) {
+async function openRemoveDialog(o, index, item) {
+  const ctx = await loadFeeContext(o);
   const m = modal({ title: "Remove item from order" });
   const amount = (Number(item.price) || 0) * qtyOf(item);
+  const addedFee = feeToAdd(o, amount, ctx.fees, ctx.free);
   m.body.innerHTML = `
     <p><b>${esc(item.name)}</b> <span class="muted">${esc(item.unit)} · Qty ${qtyOf(item)}</span></p>
     <div class="field"><label class="f">Reason</label>
@@ -131,18 +168,19 @@ function openRemoveDialog(o, index, item) {
         .join("")}</div>
     <div class="field"><label class="f" for="rmsg">Message to customer (you can edit it)</label>
       <textarea class="in" id="rmsg" rows="5"></textarea></div>
-    ${paidOnline(o) ? `<div class="hint" style="color:var(--err)">This order was paid online. ${esc(money(amount))} has to be refunded from Razorpay; the order will show "Refund pending" until you mark it done.</div>` : ""}`;
+    ${paidOnline(o) ? `<div class="hint" style="color:var(--err)">This order was paid online. ${esc(money(amount - addedFee))} has to be refunded from Razorpay; the order will show "Refund pending" until you mark it done.</div>` : ""}
+    ${addedFee > 0 ? `<div class="hint" style="color:var(--brand-dark,#9A1B26)">The items left will be below ${esc(money(ctx.fees.freeDeliveryAbove))}, so the delivery charge of ${esc(money(addedFee))} is ${paidOnline(o) ? "taken out of the refund" : "added to this order (it is already in the new total)"}.</div>` : ""}`;
   m.footer.innerHTML = `<button class="btn ghost" type="button" data-no>Cancel</button>
     <button class="btn danger" type="button" data-go>Remove and notify</button>`;
   const ta = $("#rmsg", m.body);
   const reason = () => ($('input[name="rr"]:checked', m.body) || {}).value || "out_of_stock";
-  let drafted = removeMessage(o, item, reason());
+  let drafted = removeMessage(o, item, reason(), addedFee, ctx.fees.freeDeliveryAbove);
   ta.value = drafted;
   // A new reason writes a fresh draft, unless the admin has already edited the text.
   $$('input[name="rr"]', m.body).forEach((r) =>
     r.addEventListener("change", () => {
       if (ta.value === drafted) {
-        drafted = removeMessage(o, item, reason());
+        drafted = removeMessage(o, item, reason(), addedFee, ctx.fees.freeDeliveryAbove);
         ta.value = drafted;
       }
     })
