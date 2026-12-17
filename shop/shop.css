@@ -352,3 +352,17 @@ footer a{color:var(--brand);font-weight:600;text-decoration:none}
 .ckc textarea{width:100%;border:1.5px solid var(--field);border-radius:12px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;padding:10px 12px;resize:vertical;margin:0}
 .ckc textarea:focus{outline:2px solid var(--brand);outline-offset:1px}
 .ckc>.go[data-mo-rate]{width:100%;margin:0}
+
+/* profile */
+.prow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;padding:13px 0;border:none;border-bottom:1px solid var(--border);background:none;color:var(--ink);font:inherit;font-size:14.5px;text-align:left;text-decoration:none;cursor:pointer}
+.prow:last-child{border-bottom:none}
+.prow.out{color:var(--err);font-weight:600}
+.prow:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.pbox{background:var(--surface);border-radius:12px;padding:11px 13px;font-size:13.5px;margin:0 0 10px}
+.pbox.bad b{color:var(--err)}
+.pbox b{font-weight:600}
+.pchk{display:flex;gap:9px;align-items:center;font-size:14px;margin:4px 0 12px;cursor:pointer}
+.ckc .pchk input{width:18px;height:18px;padding:0;margin:0;accent-color:var(--brand)}
+.ckc .pdel{color:var(--err);border-color:var(--err);margin-top:0}
+.ckc .pdel[disabled]{opacity:.45;cursor:default}
+.ckc .pbox .brow{margin-top:10px}

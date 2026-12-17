@@ -6,6 +6,7 @@ import {
 } from "/admin/js/fb.js";
 import { initCheckout, routeName as ckRoute, refresh as ckRefresh } from "/shop/checkout.js";
 import { initOrders, routeName as orRoute, refresh as orRefresh } from "/shop/orders.js";
+import { initProfile, routeName as prRoute, refresh as prRefresh } from "/shop/profile.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -305,7 +306,7 @@ let carouselTimers = [];
 function render() {
   carouselTimers.forEach(clearInterval); carouselTimers = [];
   const main = $("main");
-  if (ckRoute() || orRoute()) { refreshCartUi(); return; }
+  if (ckRoute() || orRoute() || prRoute()) { refreshCartUi(); return; }
   const pid = routeId();
   if (pid) { main.innerHTML = productHtml(pid); refreshCartUi(); return; }
   const v = S.view;
@@ -419,6 +420,7 @@ function refreshCartUi() {
   if (S.picker) drawPicker();
   if (ckRoute()) ckRefresh();
   if (orRoute()) orRefresh();
+  if (prRoute()) prRefresh();
 }
 
 // ---- events -----------------------------------------------------------------------------------------------------------
@@ -436,7 +438,7 @@ document.addEventListener("error", (e) => {
   img.remove(); box.insertBefore(document.createTextNode(text), box.firstChild);
 }, true);
 
-const leaveProduct = () => { if (routeId() || ckRoute() || orRoute()) history.replaceState(null, "", location.pathname + location.search); };
+const leaveProduct = () => { if (routeId() || ckRoute() || orRoute() || prRoute()) history.replaceState(null, "", location.pathname + location.search); };
 function go(view) { leaveProduct(); S.view = view; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
 const clearSearch = () => { $("q").value = ""; $("searchbox").classList.remove("has"); };
 
@@ -488,7 +490,7 @@ document.addEventListener("keydown", (e) => {
 });
 window.addEventListener("hashchange", () => {
   render();
-  if (routeId() || ckRoute() || orRoute()) window.scrollTo(0, 0); else window.scrollTo(0, S.scrollBefore || 0);
+  if (routeId() || ckRoute() || orRoute() || prRoute()) window.scrollTo(0, 0); else window.scrollTo(0, S.scrollBefore || 0);
 });
 document.querySelector("a.brand").addEventListener("click", (e) => { e.preventDefault(); clearSearch(); go({ type: "home" }); });
 $("cartbtn").onclick = () => (S.drawer ? closeDrawer() : openDrawer());
@@ -504,6 +506,7 @@ $("qclear").onclick = () => { clearSearch(); go({ type: "home" }); $("q").focus(
 $("avbtn").onclick = (e) => { e.stopPropagation(); const m = $("menu"); m.hidden = !m.hidden; $("avbtn").setAttribute("aria-expanded", String(!m.hidden)); };
 document.addEventListener("click", (e) => { if (!e.target.closest(".menuwrap")) { $("menu").hidden = true; $("avbtn").setAttribute("aria-expanded", "false"); } });
 $("myorders").onclick = () => { $("menu").hidden = true; $("avbtn").setAttribute("aria-expanded", "false"); location.hash = "#/orders"; };
+$("myprofile").onclick = () => { $("menu").hidden = true; $("avbtn").setAttribute("aria-expanded", "false"); location.hash = "#/profile"; };
 $("logout").onclick = async () => { try { await signOut(auth); } finally { location.replace("/login/"); } };
 
 // ---- live data (same collections the app listens to) ------------------------------------------------------------------
@@ -535,11 +538,21 @@ function startListening(uid) {
     S.addresses = mapDocs(s).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)); S.loaded.a = true; refreshCartUi();
   }, () => { S.loaded.a = true; refreshCartUi(); });
   onSnapshot(doc(db, "settings", "orderLimit"), (s) => { S.limit = s.exists() ? Math.max(0, Number(s.data().maxItemsPerOrder) || 0) : 0; refreshCartUi(); }, () => {});
-  onSnapshot(doc(db, "users", uid), (s) => { if (s.exists()) { S.profile = s.data(); refreshCartUi(); } }, () => {});
+  onSnapshot(doc(db, "users", uid), (s) => { if (s.exists()) { S.profile = s.data(); paintUser(); refreshCartUi(); } }, () => {});
 }
 
 initCheckout({ S, $, esc, rupee, showDialog, toast, lineWarning, openDrawer, variantsOf });
 initOrders({ S, $, esc, toast, showDialog, reorder });
+initProfile({ S, $, esc, toast, showDialog });
+
+/** The name, phone and village shown in the page header; repainted whenever the profile changes. */
+function paintUser() {
+  const profile = S.profile || {}, name = String(profile.name || "").trim();
+  $("avbtn").textContent = (name.split(/\s+/).map((w) => w.charAt(0)).join("").slice(0, 2) || "U").toUpperCase();
+  $("mname").textContent = name || "Customer";
+  $("mphone").textContent = profile.phone || profile.email || "";
+  if (profile.village) { $("locname").textContent = profile.village; $("loc").hidden = false; } else $("loc").hidden = true;
+}
 
 // ---- start: only a signed-in customer sees this page ------------------------------------------------------------------
 let started = false;
@@ -553,11 +566,7 @@ onAuthStateChanged(auth, async (user) => {
   if (profile.role !== "customer") { try { await signOut(auth); } finally { location.replace("/login/"); } return; }
   started = true;
   S.profile = profile;
-  const name = String(profile.name || "").trim();
-  $("avbtn").textContent = (name.split(/\s+/).map((w) => w.charAt(0)).join("").slice(0, 2) || "U").toUpperCase();
-  $("mname").textContent = name || "Customer";
-  $("mphone").textContent = profile.phone || profile.email || "";
-  if (profile.village) { $("locname").textContent = profile.village; $("loc").hidden = false; }
+  paintUser();
   startListening(user.uid);
   render();
 });
