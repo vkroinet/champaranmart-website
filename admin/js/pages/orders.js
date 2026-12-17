@@ -449,7 +449,7 @@ export function render(view) {
       .map(([k, l]) => {
         const on = filter === k;
         const col = k === "all" ? ["#1D1B26", "#E7E3EE"] : statusColor(k);
-        const style = on ? `background:${col[0]};border-color:${col[0]};color:#fff` : `border-color:${col[1]};background:#fff;color:inherit`;
+        const style = on ? `background:${col[0]};border-color:${col[0]};color:#fff` : `border-color:${col[1]};background:#fff;color:#1A1523`;
         const dot = k === "all" ? "" : `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${on ? "#fff" : col[0]};margin-right:6px"></span>`;
         return `<button type="button" class="chip ${on ? "on" : ""}" data-f="${k}" style="${style}">${dot}${esc(l)}<small>${c[k] ?? 0}</small></button>`;
       })
@@ -483,7 +483,7 @@ export function render(view) {
           (paidOnline(o) ? tag("UPI paid", "#1F7A3D", "#E6F5EA") : "") +
           (qrTag(o) ? tag(esc(qrTag(o)[0]), qrTag(o)[1], qrTag(o)[2]) : "") +
           (o.refundStatus === "pending" && Number(o.refundDue) > 0 ? tag("Refund pending", "#C7442F", "#FDECEA") : "");
-        return `<div class="row-card" data-id="${esc(o.id)}" tabindex="0" role="button" style="background:${col[1]};border-color:${col[0]}33">
+        return `<div class="row-card tint" data-id="${esc(o.id)}" tabindex="0" role="button" style="background:${col[1]};border-color:${col[0]}33">
         <i class="ti ti-receipt-2" style="font-size:22px;color:${col[0]}"></i>
         <div><div class="t">#${orderNo(o)} · ${esc(o.customerName || "Customer")}${tags}</div>
           <div class="s">${(o.items || []).length} ${(o.items || []).length === 1 ? "item" : "items"}</div>

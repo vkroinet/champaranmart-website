@@ -218,7 +218,7 @@ export function render(view) {
       .map((p) => {
         const s = totalStock(p);
         const img = p.imageUrl || (p.imageUrls || [])[0];
-        return `<div class="row-card" data-id="${esc(p.id)}" tabindex="0" role="button"${s <= 0 ? ' style="background:#FFF8F7;border-color:#F3C9C2"' : ""}>
+        return `<div class="row-card${s <= 0 ? " tint" : ""}" data-id="${esc(p.id)}" tabindex="0" role="button"${s <= 0 ? ' style="background:#FFF8F7;border-color:#F3C9C2"' : ""}>
         ${img ? `<img class="thumb" src="${esc(img)}" alt="" loading="lazy">` : '<div class="thumb ph"><i class="ti ti-photo"></i></div>'}
         <div><div class="t">${esc(p.name)} <span class="muted" style="font-weight:500">${esc(p.unit)}</span></div>
           <div class="s">${esc(catName(p.categoryId) || "No category")}${p.brand ? " · " + esc(p.brand) : ""}${p.variants && p.variants.length > 1 ? ` · ${p.variants.length} sizes` : ""}</div>${sizeChips(p)}</div>
