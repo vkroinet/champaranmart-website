@@ -215,6 +215,9 @@ $("create").onclick = () => { location.href = "/login/create"; };
 
 // ---- Signed-in customer: a short welcome until the shop pages exist --------------------------------------------------
 function showWelcome(profile) {
+  // The shop home now exists: a signed-in customer goes straight to it.
+  location.replace("/shop/");
+  return;
   $("p-cust").hidden = true; $("p-staff").hidden = true; $("stafftag").hidden = true;
   $("wname").textContent = String((profile && profile.name) || "").trim() || "there";
   $("welcome").hidden = false;
