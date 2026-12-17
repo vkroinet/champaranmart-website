@@ -29,7 +29,7 @@
     </label>
     <button class="hbtn" type="button" id="cartbtn">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/><path d="M2 3h3l2.6 12.4a1 1 0 0 0 1 .8h9.2a1 1 0 0 0 1-.8L21 7H6"/></svg>
-      <span class="lbl">Cart</span>
+      <span class="lbl">Cart</span><span class="cc" id="cc" hidden>0</span>
     </button>
     <div class="menuwrap">
       <button class="av" type="button" id="avbtn" aria-haspopup="true" aria-expanded="false" aria-label="Account"></button>
@@ -53,6 +53,14 @@
     <span><a href="/privacy-policy.html">Privacy Policy</a> &nbsp;&bull;&nbsp; <a href="tel:+919128131544">Help +91 91281 31544</a></span>
   </div>
 </footer>
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Your cart" hidden>
+  <div class="dh"><h2>Your cart <small id="dcount"></small></h2><button type="button" id="dclose" aria-label="Close cart">&times;</button></div>
+  <div class="dlines" id="dlines"></div>
+  <div class="dfoot" id="dfoot"></div>
+</aside>
+<div class="picker" id="picker" hidden></div>
+<div class="modal" id="modal" hidden></div>
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script type="module" src="/shop/shop.js"></script>
