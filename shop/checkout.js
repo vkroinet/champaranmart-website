@@ -240,7 +240,7 @@ async function place() {
         id: orderRef.id, orderNumber: nextNumber, orderCode: code, customerId: uid,
         customerName: String(profile.name || ""), customerPhone: String(addr.contactPhone || "") || String(profile.phone || ""),
         items: lines, totalItems, totalAmount: total, deliveryFee, handlingFee, deliveryType: type, status: "placed",
-        address: addressText, lat: 0, lng: 0, paymentMethod: "COD", paymentStatus: "", razorpayOrderId: "", razorpayPaymentId: "",
+        address: addressText, lat: 0, lng: 0, source: "web", paymentMethod: "COD", paymentStatus: "", razorpayOrderId: "", razorpayPaymentId: "",
         qrClaimedAt: 0, paidVia: "", paidAt: 0, paymentConfirmedBy: "", deliveryAgentId: "", deliveryAgentName: "", deliveryAgentPhone: "",
         assignedAt: 0, createdAt: now, updatedAt: now, packedAt: 0, outForDeliveryAt: 0, deliveredAt: 0, deliveryPhotoPath: "",
         removedItems: [], refundDue: 0, refundStatus: ""

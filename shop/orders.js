@@ -234,7 +234,7 @@ async function sendFeedback() {
       orderId: o.id, orderCode: code(o), customerId: u.uid,
       customerName: String((X.S.profile && X.S.profile.name) || o.customerName || ""), customerPhone: String((X.S.profile && X.S.profile.phone) || o.customerPhone || ""),
       rating: R.stars, points: R.points.slice(0, 14), message: R.msg.trim().slice(0, MSG_MAX),
-      agentName: String(o.deliveryAgentName || ""), orderTotal: Number(o.totalAmount) || 0, itemsSummary: summary,
+      agentName: String(o.deliveryAgentName || ""), source: String(o.source || ""), orderTotal: Number(o.totalAmount) || 0, itemsSummary: summary,
       createdAt: Date.now(), adminRead: false, readAt: 0
     });
     R.busy = false; R.thanks = R.stars; window.scrollTo(0, 0); show();
