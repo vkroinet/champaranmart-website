@@ -267,6 +267,9 @@ textarea.in{min-height:84px;resize:vertical}
 .tbx.done b{color:#14532d}
 .tbx .took{display:inline-block;margin-top:4px;font-size:12px;font-weight:700;padding:1px 8px;border-radius:8px;background:#E6F5EA;color:#14532d}
 .row-card .t{font-size:15px}
+/* Orders list cards sit on a light status colour in both themes, so their text stays dark (was light-on-light in dark theme) */
+.row-card.tint{color:#1A1523}
+.row-card.tint .s,.row-card.tint .muted{color:#4B4458}
 /* Moving text strip (Banners page) */
 .strip-prev{background:#9A1B26;color:#fff;overflow:hidden;white-space:nowrap;border-radius:8px;height:34px;display:flex;align-items:center}
 .strip-trk{display:inline-block;font-size:13px;animation:stripmv 10s linear infinite;will-change:transform}
