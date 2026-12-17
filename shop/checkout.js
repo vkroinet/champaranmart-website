@@ -397,7 +397,7 @@ export function initCheckout(ctx) {
     if (hit("[data-ck-vreq]")) return void requestVillage();
     if (hit("[data-ck-place]")) return void place();
     if (hit("[data-ck-cart]")) return X.openDrawer();
-    if (hit("[data-ck-orders]")) return X.toast("Your orders page on the website comes next. For now you can see this order in the Champaran Mart app.");
+    if (hit("[data-ck-orders]")) { location.hash = "#/orders"; return; }
   });
   main.addEventListener("keydown", (e) => {
     if (!routeName() || (e.key !== "Enter" && e.key !== " ")) return;

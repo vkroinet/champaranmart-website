@@ -5,6 +5,7 @@ import {
   auth, db, signOut, onAuthStateChanged, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, onSnapshot
 } from "/admin/js/fb.js";
 import { initCheckout, routeName as ckRoute, refresh as ckRefresh } from "/shop/checkout.js";
+import { initOrders, routeName as orRoute, refresh as orRefresh } from "/shop/orders.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -111,6 +112,38 @@ function setQty(docId, qty) {
       if (!limitOk(before, qty)) return;
     }
     await updateDoc(cartRef(docId), { qty });
+  });
+}
+
+/** "Order again": puts what is still available of an earlier order into the cart (same rules as the app's reorder). */
+function reorder(order) {
+  return queue(async () => {
+    let added = 0; const problems = [];
+    for (const it of (Array.isArray(order.items) ? order.items : [])) {
+      const prod = await freshProduct(it.productId);
+      if (!prod || prod.active === false) continue;
+      let v = null;
+      if (it.variantId) { v = variantsOf(prod).find((x) => x.id === it.variantId) || null; if (!v) continue; } // that size is gone
+      else if (hasVars(prod)) { v = variantsOf(prod).find((x) => String(x.label || "").trim() === String(it.unit || "").trim()) || null; if (!v) continue; }
+      const id = docIdOf(prod.id, v), existing = S.cartMap.get(id), inCart = existing ? Number(existing.qty) || 0 : 0;
+      const left = stockLeftOf(prod, v), want = Math.max(1, Number(it.qty) || 1);
+      let can = left == null ? want : Math.min(want, Math.max(0, left - inCart));
+      if (S.limit > 0) { const total = S.cart.reduce((n, l) => n + (Number(l.qty) || 0), 0); can = Math.min(can, Math.max(0, S.limit - total)); }
+      if (can <= 0) { if (left != null && left - inCart <= 0) problems.push(stockProblem(prod, v, left, inCart)[1]); continue; }
+      if (can < want && left != null && inCart + can >= left) problems.push(stockProblem(prod, v, left, inCart)[1]);
+      const label = v ? (String(v.label || "").trim() ? v.label : (prod.unit || "")) : "";
+      const line = {
+        productId: prod.id, variantId: v ? (v.id || "") : "", variantLabel: label, name: prod.name || "", unit: v ? label : (prod.unit || ""),
+        price: Number(v ? v.price : prod.price) || 0, mrp: Number(v ? v.mrp : prod.mrp) || 0, imageUrl: prod.imageUrl || "", qty: inCart + can,
+        addedAt: existing && Number(existing.addedAt) > 0 ? Number(existing.addedAt) : Date.now()
+      };
+      await setDoc(cartRef(id), line);
+      S.cartMap.set(id, line); S.cart = S.cart.filter((l) => l.id !== id).concat([{ ...line, id }]); // so the next line counts it
+      added++;
+    }
+    if (problems.length) showDialog(added > 0 ? "Some items weren't added" : "Out of stock", problems.join("\n") + (added > 0 ? "\n\nThe rest of your items are in the cart." : ""));
+    if (added > 0) { if (!problems.length) toast("Items added to your cart."); openDrawer(); }
+    else if (!problems.length) showDialog("Not available", "These products are no longer available.");
   });
 }
 
@@ -272,7 +305,7 @@ let carouselTimers = [];
 function render() {
   carouselTimers.forEach(clearInterval); carouselTimers = [];
   const main = $("main");
-  if (ckRoute()) { refreshCartUi(); return; }
+  if (ckRoute() || orRoute()) { refreshCartUi(); return; }
   const pid = routeId();
   if (pid) { main.innerHTML = productHtml(pid); refreshCartUi(); return; }
   const v = S.view;
@@ -385,6 +418,7 @@ function refreshCartUi() {
   if (S.drawer) drawCart();
   if (S.picker) drawPicker();
   if (ckRoute()) ckRefresh();
+  if (orRoute()) orRefresh();
 }
 
 // ---- events -----------------------------------------------------------------------------------------------------------
@@ -402,7 +436,7 @@ document.addEventListener("error", (e) => {
   img.remove(); box.insertBefore(document.createTextNode(text), box.firstChild);
 }, true);
 
-const leaveProduct = () => { if (routeId() || ckRoute()) history.replaceState(null, "", location.pathname + location.search); };
+const leaveProduct = () => { if (routeId() || ckRoute() || orRoute()) history.replaceState(null, "", location.pathname + location.search); };
 function go(view) { leaveProduct(); S.view = view; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
 const clearSearch = () => { $("q").value = ""; $("searchbox").classList.remove("has"); };
 
@@ -454,7 +488,7 @@ document.addEventListener("keydown", (e) => {
 });
 window.addEventListener("hashchange", () => {
   render();
-  if (routeId() || ckRoute()) window.scrollTo(0, 0); else window.scrollTo(0, S.scrollBefore || 0);
+  if (routeId() || ckRoute() || orRoute()) window.scrollTo(0, 0); else window.scrollTo(0, S.scrollBefore || 0);
 });
 document.querySelector("a.brand").addEventListener("click", (e) => { e.preventDefault(); clearSearch(); go({ type: "home" }); });
 $("cartbtn").onclick = () => (S.drawer ? closeDrawer() : openDrawer());
@@ -469,6 +503,7 @@ $("q").addEventListener("input", () => {
 $("qclear").onclick = () => { clearSearch(); go({ type: "home" }); $("q").focus(); };
 $("avbtn").onclick = (e) => { e.stopPropagation(); const m = $("menu"); m.hidden = !m.hidden; $("avbtn").setAttribute("aria-expanded", String(!m.hidden)); };
 document.addEventListener("click", (e) => { if (!e.target.closest(".menuwrap")) { $("menu").hidden = true; $("avbtn").setAttribute("aria-expanded", "false"); } });
+$("myorders").onclick = () => { $("menu").hidden = true; $("avbtn").setAttribute("aria-expanded", "false"); location.hash = "#/orders"; };
 $("logout").onclick = async () => { try { await signOut(auth); } finally { location.replace("/login/"); } };
 
 // ---- live data (same collections the app listens to) ------------------------------------------------------------------
@@ -504,6 +539,7 @@ function startListening(uid) {
 }
 
 initCheckout({ S, $, esc, rupee, showDialog, toast, lineWarning, openDrawer, variantsOf });
+initOrders({ S, $, esc, toast, showDialog, reorder });
 
 // ---- start: only a signed-in customer sees this page ------------------------------------------------------------------
 let started = false;
