@@ -230,3 +230,62 @@ footer a{color:var(--brand);font-weight:600;text-decoration:none}
   .inf h1{font-size:19px}
   .drawer{width:100%;border-left:none}
 }
+
+/* checkout */
+.ckw{padding-bottom:40px;max-width:980px;margin:0 auto}
+.ckh{font-size:22px;font-weight:600;margin:6px 0 14px}
+.ckg{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:820px){.ckg{grid-template-columns:minmax(0,1fr)}}
+.ckc,.ckr{background:var(--card);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:14px}
+.ckr{position:sticky;top:76px}
+@media(max-width:820px){.ckr{position:static}}
+.ckc h2,.ckr h2{font-size:16px;font-weight:600;margin:0 0 12px;display:flex;align-items:center;gap:9px}
+.ckc .n{width:24px;height:24px;border-radius:50%;background:var(--brand);color:var(--on-brand);font-size:12.5px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.ckc .mut,.ckr .mut{color:var(--muted);font-size:13px;margin:0 0 10px;overflow-wrap:anywhere}
+.ckc .mut.c{text-align:center;margin:10px 0 0}
+.opt{display:flex;align-items:center;gap:11px;width:100%;text-align:left;background:transparent;border:1.5px solid var(--field);border-radius:12px;padding:11px 12px;margin-bottom:9px;cursor:pointer;font:inherit;color:inherit}
+.opt:hover{border-color:var(--brand)}
+.opt.sel{border-color:var(--brand);background:var(--surface)}
+.opt.soon{opacity:.6;cursor:default;border-style:dashed}
+.opt.soon:hover{border-color:var(--field)}
+.opt.add{justify-content:center;border-style:dashed;color:var(--brand);font-weight:600;margin-bottom:0}
+.opt.add b{font-size:18px;line-height:1}
+.rd{width:18px;height:18px;border-radius:50%;border:2px solid var(--field);flex-shrink:0;position:relative}
+.rd.on{border-color:var(--brand)}
+.rd.on::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--brand)}
+.ot{flex:1;min-width:0;display:flex;flex-direction:column}
+.ot b{font-weight:600;font-size:14px}
+.ot span,.ot small{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.ot small{font-size:12px}
+.or{font-weight:600;font-size:14px;white-space:nowrap}
+.oa{display:flex;flex-direction:column;gap:2px;align-items:flex-end;flex-shrink:0}
+.oa button{border:none;background:none;color:var(--brand);font-weight:600;font-size:12.5px;cursor:pointer;padding:2px 0}
+.afrm{display:flex;flex-direction:column;gap:10px}
+.lbls{display:flex;gap:8px;flex-wrap:wrap}
+.chip{border:1.5px solid var(--field);background:transparent;border-radius:999px;padding:6px 14px;font-weight:600;font-size:13px;cursor:pointer}
+.chip.on{border-color:var(--brand);background:var(--surface);color:var(--brand)}
+.fld{display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--muted);font-weight:500}
+.ckc input,.ckc select{width:100%;height:44px;border:1.5px solid var(--field);border-radius:12px;background:var(--card);color:var(--ink);font:inherit;font-size:14px;padding:0 12px;margin:0}
+.ckc input:focus,.ckc select:focus{outline:2px solid var(--brand);outline-offset:1px}
+.ckc .ghost.wide{margin-top:9px}
+.brow{display:flex;gap:10px;margin-top:6px}
+.brow .ghost,.brow .go{flex:1;margin:0;width:auto}
+.ferr{color:var(--err);font-size:12.5px;font-weight:600;margin:0}
+.warnc{border-color:var(--err)}
+.warnc h2{color:var(--err)}
+.okn{background:var(--surface);color:var(--ok);border-radius:10px;padding:9px 12px;font-size:13px;font-weight:600;margin:0 0 10px}
+.ckr .sl{display:flex;justify-content:space-between;gap:10px;padding:5px 0;font-size:13.5px}
+.ckr .sl span:first-child{min-width:0;display:flex;flex-direction:column}
+.ckr .sl small{color:var(--muted);font-size:12px}
+.ckr .sl.bad em{color:var(--err);font-style:normal;font-weight:600}
+.ckr .sl>span:last-child{white-space:nowrap;font-weight:500}
+.ckr .bill{padding:10px 0 4px;border-top:1px solid var(--border);margin-top:8px}
+.ckr .go{width:100%;margin:12px 0 0}
+.ckr .go[disabled],.brow .go[disabled]{background:var(--surface);color:var(--muted);border:1.5px solid var(--field);cursor:default;filter:none}
+.ckr .warn{margin:8px 0 0}
+.ckr .hint{margin:8px 0 0;font-size:12px;color:var(--muted);text-align:center}
+.lnk{border:none;background:none;color:var(--brand);font-weight:600;cursor:pointer;padding:0;text-decoration:underline;font-size:inherit}
+.okbox{text-align:center;color:var(--ok);background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:22px 16px;margin-bottom:14px}
+.okbox h1{margin:6px 0 4px;font-size:22px;font-weight:600;color:var(--ink)}
+.okbox p{margin:3px 0;color:var(--ink)}
+.okbox .oid b{letter-spacing:1.5px;font-weight:600}

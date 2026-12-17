@@ -4,6 +4,7 @@
 import {
   auth, db, signOut, onAuthStateChanged, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, query, where, onSnapshot
 } from "/admin/js/fb.js";
+import { initCheckout, routeName as ckRoute, refresh as ckRefresh } from "/shop/checkout.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -15,7 +16,8 @@ const FEE_DEFAULTS = { deliveryFee: 25, freeDeliveryAbove: 99, handlingFee: 5 };
 const S = {
   profile: null, products: [], pById: new Map(), cats: [], banners: [], coupons: [], strip: null,
   cart: [], cartMap: new Map(), fees: { ...FEE_DEFAULTS }, limit: 0,
-  view: { type: "home" }, loaded: { p: false, c: false, b: false },
+  view: { type: "home" }, loaded: { p: false, c: false, b: false, v: false, a: false },
+  villages: [], service: null, addresses: [],
   pv: { id: "", vi: 0, img: 0 }, scrollBefore: 0, cameFromApp: false, drawer: false, picker: ""
 };
 
@@ -270,6 +272,7 @@ let carouselTimers = [];
 function render() {
   carouselTimers.forEach(clearInterval); carouselTimers = [];
   const main = $("main");
+  if (ckRoute()) { refreshCartUi(); return; }
   const pid = routeId();
   if (pid) { main.innerHTML = productHtml(pid); refreshCartUi(); return; }
   const v = S.view;
@@ -381,6 +384,7 @@ function refreshCartUi() {
   const pa = $("pact"); if (pa) { const p = S.pById.get(routeId()); if (p) pa.innerHTML = productActHtml(p); }
   if (S.drawer) drawCart();
   if (S.picker) drawPicker();
+  if (ckRoute()) ckRefresh();
 }
 
 // ---- events -----------------------------------------------------------------------------------------------------------
@@ -398,7 +402,7 @@ document.addEventListener("error", (e) => {
   img.remove(); box.insertBefore(document.createTextNode(text), box.firstChild);
 }, true);
 
-const leaveProduct = () => { if (routeId()) history.replaceState(null, "", location.pathname + location.search); };
+const leaveProduct = () => { if (routeId() || ckRoute()) history.replaceState(null, "", location.pathname + location.search); };
 function go(view) { leaveProduct(); S.view = view; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
 const clearSearch = () => { $("q").value = ""; $("searchbox").classList.remove("has"); };
 
@@ -439,7 +443,7 @@ document.addEventListener("click", (e) => {
     document.querySelectorAll(".thumbs button").forEach((b, k) => b.classList.toggle("on", k === i)); return;
   }
   if (hit("[data-back]")) { if (S.cameFromApp && history.length > 1) history.back(); else { location.hash = ""; } return; }
-  if (hit("[data-checkout]")) return toast("Checkout on the website is coming next. Your cart is saved, so you can place the order in the Champaran Mart app now.");
+  if (hit("[data-checkout]")) { S.scrollBefore = window.scrollY; closeDrawer(); location.hash = "#/checkout"; return; }
   if ((el = hit("[data-cat]"))) { clearSearch(); if (S.drawer) closeDrawer(); return go({ type: "cat", id: el.dataset.cat }); }
   if ((el = hit("[data-all]"))) return go({ type: el.dataset.all });
   if (hit("[data-home]")) { clearSearch(); return go({ type: "home" }); }
@@ -450,7 +454,7 @@ document.addEventListener("keydown", (e) => {
 });
 window.addEventListener("hashchange", () => {
   render();
-  if (routeId()) window.scrollTo(0, 0); else window.scrollTo(0, S.scrollBefore || 0);
+  if (routeId() || ckRoute()) window.scrollTo(0, 0); else window.scrollTo(0, S.scrollBefore || 0);
 });
 document.querySelector("a.brand").addEventListener("click", (e) => { e.preventDefault(); clearSearch(); go({ type: "home" }); });
 $("cartbtn").onclick = () => (S.drawer ? closeDrawer() : openDrawer());
@@ -486,12 +490,20 @@ function startListening(uid) {
   onSnapshot(doc(db, "settings", "fees"), (s) => {
     const d = s.exists() ? s.data() : {};
     const num = (v, dflt) => (typeof v === "number" && isFinite(v) ? v : dflt);
-    S.fees = { deliveryFee: num(d.deliveryFee, FEE_DEFAULTS.deliveryFee), freeDeliveryAbove: num(d.freeDeliveryAbove, FEE_DEFAULTS.freeDeliveryAbove), handlingFee: num(d.handlingFee, FEE_DEFAULTS.handlingFee) };
+    S.fees = { deliveryFee: num(d.deliveryFee, FEE_DEFAULTS.deliveryFee), freeDeliveryAbove: num(d.freeDeliveryAbove, FEE_DEFAULTS.freeDeliveryAbove), handlingFee: num(d.handlingFee, FEE_DEFAULTS.handlingFee),
+      expressEnabled: d.expressEnabled, expressFee: d.expressFee, codEnabled: d.codEnabled, pickupEnabled: d.pickupEnabled, pickupFee: d.pickupFee };
     refreshCartUi();
   }, () => {});
+  onSnapshot(collection(db, "villages"), (s) => { S.villages = mapDocs(s); S.loaded.v = true; refreshCartUi(); }, () => { S.loaded.v = true; refreshCartUi(); });
+  onSnapshot(doc(db, "settings", "service"), (s) => { S.service = s.exists() ? s.data() : null; refreshCartUi(); }, () => {});
+  onSnapshot(collection(db, "users", uid, "addresses"), (s) => {
+    S.addresses = mapDocs(s).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)); S.loaded.a = true; refreshCartUi();
+  }, () => { S.loaded.a = true; refreshCartUi(); });
   onSnapshot(doc(db, "settings", "orderLimit"), (s) => { S.limit = s.exists() ? Math.max(0, Number(s.data().maxItemsPerOrder) || 0) : 0; refreshCartUi(); }, () => {});
   onSnapshot(doc(db, "users", uid), (s) => { if (s.exists()) { S.profile = s.data(); refreshCartUi(); } }, () => {});
 }
+
+initCheckout({ S, $, esc, rupee, showDialog, toast, lineWarning, openDrawer, variantsOf });
 
 // ---- start: only a signed-in customer sees this page ------------------------------------------------------------------
 let started = false;
