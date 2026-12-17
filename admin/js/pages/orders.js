@@ -1,7 +1,7 @@
 import {
   db, auth, storage, storageRef, getDownloadURL, collection, query, orderBy, limit, onSnapshot, doc, updateDoc, runTransaction, increment, getDocs, getDoc, where
 } from "../fb.js";
-import { $, $$, esc, money, fmtDate, modal, confirmBox, toast, errMsg, busy, waLink } from "../ui.js";
+import { $, $$, esc, money, fmtDate, modal, confirmBox, toast, errMsg, busy, waLink, fromDateInput, fmtDay } from "../ui.js";
 import { isUnpaidOnline } from "./dashboard.js";
 
 const STATUS = {
@@ -307,8 +307,28 @@ function timesHtml(o) {
   return `<div class="tbxs">${ordered}<div class="tbx"><small>Delivered</small><b class="none">${text}</b></div></div>`;
 }
 
+// The date filter on top of the list: which orders (by the day they were placed) are loaded. "Today" is the default.
+const DAY = 86400000;
+const sod = (ms) => { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const eod = (ms) => sod(ms) + DAY - 1;
+const ymd = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const PERIODS = [["all", "All orders"], ["today", "Today"]];
+/** [from, to] in ms of the chosen dates; 0 means no limit on that side. "From" and "To" are whole days. */
+function rangeOf(period, from, to) {
+  const now = Date.now();
+  if (period === "today") return [sod(now), eod(now)];
+  if (period === "dates") return [from ? sod(from) : 0, to ? eod(to) : eod(now)];
+  return [0, 0];
+}
+
 export function render(view) {
   let orders = [];
+  let period = "all"; // "all" (default: the latest 300 orders) | "today" | "dates" (From date / To date)
+  let from = 0;
+  let to = 0;
+  let unsub = () => {};
+  let loadedDay = sod(Date.now());
+  const extra = new Map(); // an order opened by link / search that is outside the loaded dates
   let filter = "all";
   let search = "";
   let openId = null;
@@ -321,7 +341,7 @@ export function render(view) {
 
   /** An order by id: from the live list, or from a customer's loaded history (older than the live list's last 300). */
   function findOrder(id) {
-    const live = orders.find((x) => x.id === id);
+    const live = orders.find((x) => x.id === id) || extra.get(id);
     if (live) return live;
     for (const list of histCache.values()) {
       const hit = list && list.find((x) => x.id === id);
@@ -417,11 +437,32 @@ export function render(view) {
 
   view.innerHTML = `
     <div class="ph"><h1>Orders</h1></div>
+    <div style="display:flex;gap:8px 14px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+      <div class="chips" id="periods">${PERIODS.map(([k, t]) => `<button class="chip ${k === period ? "on" : ""}" type="button" data-p="${k}">${t}</button>`).join("")}</div>
+      <span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <label class="hint" style="margin:0" for="d-from">From date</label><input class="in" type="date" id="d-from" style="max-width:160px">
+        <label class="hint" style="margin:0" for="d-to">To date</label><input class="in" type="date" id="d-to" style="max-width:160px">
+        <button class="chip" type="button" id="d-clear" hidden>Clear dates</button></span>
+    </div>
     <div class="toolbar">
       <div class="chips" id="chips"></div>
       <input class="in" id="q" type="search" placeholder="Order no., name or phone" aria-label="Search orders">
     </div>
+    <p class="hint" id="sum" style="margin:-4px 0 12px"></p>
     <div class="list" id="list"><div class="loading">Loading orders…</div></div>`;
+  const periodLabel = () => {
+    if (period === "today") return "Today";
+    if (period !== "dates") return "Latest 300 orders";
+    if (from && to) return ymd(from) === ymd(to) ? fmtDay(from) : `${fmtDay(from)} to ${fmtDay(to)}`;
+    return from ? `From ${fmtDay(from)}` : `Up to ${fmtDay(to)}`;
+  };
+  /** The chips, the date boxes and the "Clear dates" button follow the state. */
+  function paintPeriods() {
+    $$("#periods .chip", view).forEach((c) => c.classList.toggle("on", c.dataset.p === period));
+    $("#d-from", view).value = from ? ymd(from) : "";
+    $("#d-to", view).value = to ? ymd(to) : "";
+    $("#d-clear", view).hidden = period !== "dates";
+  }
 
   // Coming from the top search box (search text) or a dashboard card (#/orders/<id> opens that order).
   let pendingId = decodeURIComponent(location.hash.split("/")[2] || "");
@@ -466,8 +507,10 @@ export function render(view) {
           (o.customerName || "").toLowerCase().includes(q) || (o.customerPhone || "").includes(q))
     );
     const list = $("#list", view);
+    const live = rows.filter((o) => o.status !== "cancelled");
+    $("#sum", view).textContent = `${periodLabel()}: ${rows.length} ${rows.length === 1 ? "order" : "orders"}${live.length ? ` · ${money(live.reduce((a, o) => a + (Number(o.totalAmount) || 0), 0))} (cancelled not counted)` : ""}`;
     if (!rows.length) {
-      list.innerHTML = `<div class="empty"><i class="ti ti-receipt-off"></i>No orders found.</div>`;
+      list.innerHTML = `<div class="empty"><i class="ti ti-receipt-off"></i>No orders found${period === "all" ? "" : ` for ${esc(period === "today" ? "today" : periodLabel())}`}.</div>`;
       return;
     }
     // Style: the whole card has a soft background in its status colour, the status badge is solid in that colour, and small
@@ -694,6 +737,15 @@ export function render(view) {
   }
 
   view.addEventListener("click", (e) => {
+    const per = e.target.closest("[data-p]");
+    if (per || e.target.closest("#d-clear")) {
+      period = per ? per.dataset.p : "all";
+      from = 0;
+      to = 0;
+      paintPeriods();
+      subscribe();
+      return;
+    }
     const chip = e.target.closest("[data-f]");
     if (chip) {
       filter = chip.dataset.f;
@@ -708,31 +760,62 @@ export function render(view) {
     const row = e.target.closest(".row-card[data-id]");
     if (row) openOrder(row.dataset.id);
   });
+  view.addEventListener("change", (e) => {
+    if (e.target.id !== "d-from" && e.target.id !== "d-to") return;
+    from = fromDateInput($("#d-from", view).value);
+    to = fromDateInput($("#d-to", view).value);
+    if (from && to && from > to) [from, to] = [to, from];
+    period = from || to ? "dates" : "all";
+    paintPeriods();
+    subscribe();
+  });
   $("#q", view).addEventListener("input", (e) => {
     search = e.target.value;
     drawList();
   });
 
-  const unsub = onSnapshot(
-    query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(300)),
-    (snap) => {
-      // Unpaid / failed online orders are not real orders to fulfil, same as in the app.
-      orders = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((o) => !isUnpaidOnline(o));
-      drawList();
-      if (detail) drawDetail();
-      if (pendingId) {
-        const id = pendingId;
-        pendingId = "";
-        openOrder(id);
+  /** Loads the orders of the chosen dates (a live list). Changing the dates starts a new one. */
+  function subscribe() {
+    unsub();
+    loadedDay = sod(Date.now());
+    $("#list", view).innerHTML = '<div class="loading">Loading orders…</div>';
+    const [a, b] = rangeOf(period, from, to);
+    const q = period === "all"
+      ? query(collection(db, "orders"), orderBy("createdAt", "desc"), limit(300))
+      : query(collection(db, "orders"), ...[a > 0 && where("createdAt", ">=", a), b > 0 && where("createdAt", "<=", b)].filter(Boolean), orderBy("createdAt", "desc"), limit(1000));
+    unsub = onSnapshot(
+      q,
+      (snap) => {
+        // Unpaid / failed online orders are not real orders to fulfil, same as in the app.
+        orders = snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((o) => !isUnpaidOnline(o));
+        drawList();
+        if (detail) drawDetail();
+        if (pendingId) {
+          const id = pendingId;
+          pendingId = "";
+          if (findOrder(id)) openOrder(id);
+          else {
+            // A link to an order from another day (e.g. from the dashboard): fetch just that one.
+            getDoc(doc(db, "orders", id)).then((s) => {
+              if (s.exists() && !isUnpaidOnline(s.data())) { extra.set(id, { ...s.data(), id }); openOrder(id); }
+            }).catch(() => {});
+          }
+        }
+      },
+      (err) => {
+        $("#list", view).innerHTML = `<div class="empty"><i class="ti ti-alert-triangle"></i>${esc(errMsg(err))}</div>`;
       }
-    },
-    (err) => {
-      $("#list", view).innerHTML = `<div class="empty"><i class="ti ti-alert-triangle"></i>${esc(errMsg(err))}</div>`;
-    }
-  );
+    );
+  }
+  subscribe();
+  // Left open past midnight: "Today" must move to the new day.
+  const dayTimer = setInterval(() => {
+    if ((period === "today" || (period === "dates" && !to)) && sod(Date.now()) !== loadedDay) subscribe();
+  }, 60000);
 
   return () => {
     unsub();
+    clearInterval(dayTimer);
     if (detail) detail.close();
   };
 }
