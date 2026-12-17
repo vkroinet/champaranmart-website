@@ -110,6 +110,7 @@ export function render(view) {
         village: (u && u.village) || "",
         joined: (u && Number(u.createdAt)) || 0,
         count: list.length,
+        web: list.filter((o) => o.source === "web").length,
         spent: list.reduce((s, o) => s + (Number(o.totalAmount) || 0), 0),
         last: latest.createdAt || 0
       });
@@ -117,7 +118,7 @@ export function render(view) {
     // Customers who joined today always show (with a NEW badge), even before their first order.
     for (const u of users) {
       if (!byCust.has(u.id) && (includeNone || joinedToday(u))) {
-        stats.push({ uid: u.id, name: u.name || "-", phone: u.phone || "", village: u.village || "", joined: Number(u.createdAt) || 0, count: 0, spent: 0, last: 0 });
+        stats.push({ uid: u.id, name: u.name || "-", phone: u.phone || "", village: u.village || "", joined: Number(u.createdAt) || 0, count: 0, web: 0, spent: 0, last: 0 });
       }
     }
     const ql = q.trim().toLowerCase();
@@ -133,11 +134,13 @@ export function render(view) {
     const withOrders = shown.filter((s) => s.count > 0).length;
     const totalOrders = shown.reduce((s, c) => s + c.count, 0);
     const totalSales = shown.reduce((s, c) => s + c.spent, 0);
+    const webOrders = shown.reduce((s, c) => s + (c.web || 0), 0);
     const newToday = users.filter(joinedToday).length;
     $("#newcount", view).innerHTML = newToday ? `<span class="nwb-count">${newToday} new today</span>` : "";
     $("#sum", view).innerHTML = `
       <div class="metric"><small>Customers who ordered</small><b>${withOrders}</b></div>
       <div class="metric"><small>Orders</small><b>${totalOrders}</b></div>
+      <div class="metric"><small>Website orders</small><b>${webOrders}</b></div>
       <div class="metric"><small>Total sales</small><b>${money(totalSales)}</b></div>`;
     const list = $("#list", view);
     if (!shown.length) {
@@ -153,7 +156,7 @@ export function render(view) {
         ${isNew ? '<span class="nwb"><i></i>NEW</span>' : ""}
         <div style="width:40px;height:40px;border-radius:50%;background:var(--surface);display:grid;place-items:center;flex:none;font-weight:700;color:var(--brand)">${esc((s.name || "?").trim().charAt(0).toUpperCase())}</div>
         <div style="min-width:0${isNew ? ";padding-right:56px" : ""}"><div class="t">${esc(s.name)}</div><div class="s">${esc(s.phone)}${s.village ? " · " + esc(s.village) : ""}</div>
-          <div class="s">${s.count ? `${s.count} ${s.count === 1 ? "order" : "orders"} · last ${esc(fmtDay(s.last))}` : "No orders in this period"}</div></div>
+          <div class="s">${s.count ? `${s.count} ${s.count === 1 ? "order" : "orders"}${s.web ? ` (${s.web} web)` : ""} · last ${esc(fmtDay(s.last))}` : "No orders in this period"}</div></div>
         <div class="r"><b>${money(s.spent)}</b></div></div>`;
         }
       )
@@ -184,6 +187,7 @@ export function render(view) {
       </dl>
       <div class="metrics" style="margin-bottom:14px">
         <div class="metric"><small>Orders</small><b>${valid.length}</b></div>
+        <div class="metric"><small>Website orders</small><b>${valid.filter((o) => o.source === "web").length}</b></div>
         <div class="metric"><small>Total spent</small><b>${money(spent)}</b></div>
         <div class="metric"><small>Average order</small><b>${money(valid.length ? spent / valid.length : 0)}</b></div>
       </div>
@@ -193,7 +197,7 @@ export function render(view) {
           ? mine
               .map(
                 (o) => `<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--border)">
-          <div style="flex:1;min-width:0"><div style="font-weight:600">Order #${orderNo(o)}</div>
+          <div style="flex:1;min-width:0"><div style="font-weight:600">Order #${orderNo(o)}${o.source === "web" ? ' <span class="badge" style="color:#1D4ED8;background:#E3EEFF">WEB</span>' : ""}</div>
             <div class="hint" style="margin:0">${esc(fmtDate(o.createdAt))} · ${(o.items || []).length} ${(o.items || []).length === 1 ? "item" : "items"} · ${o.paymentMethod === "UPI" ? "UPI" : "COD"}</div></div>
           <span class="badge b-${esc(o.status)}">${esc(STATUS[o.status] || o.status)}</span>
           <b>${money(o.totalAmount)}</b></div>`
@@ -207,8 +211,8 @@ export function render(view) {
 
   function downloadCsv() {
     if (!shown.length) return toast("Nothing to download for this period", "err");
-    const head = ["Name", "Phone", "Village", "Orders", "Total spent", "Last order"];
-    const rows = shown.map((s) => [s.name, s.phone, s.village, s.count, s.spent, s.last ? ymd(s.last) : ""]);
+    const head = ["Name", "Phone", "Village", "Orders", "Web orders", "Total spent", "Last order"];
+    const rows = shown.map((s) => [s.name, s.phone, s.village, s.count, s.web || 0, s.spent, s.last ? ymd(s.last) : ""]);
     const csv = "﻿" + [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));

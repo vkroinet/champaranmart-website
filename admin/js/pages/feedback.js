@@ -94,7 +94,7 @@ export function render(view) {
             <div class="s">${orderCodeOf(f) ? `Order #${esc(orderCodeOf(f))} · ` : ""}${money(f.orderTotal)} · ${esc(fmtDate(f.createdAt))}</div>
             ${snippet ? `<div class="s" style="color:var(--text,inherit);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(snippet)}</div>` : ""}
           </div>
-          <div class="r">${pts ? `<span class="badge b-muted">${pts} selected</span>` : ""}</div>
+          <div class="r">${f.source === "web" ? '<span class="badge" style="color:#1D4ED8;background:#E3EEFF">WEB</span> ' : ""}${pts ? `<span class="badge b-muted">${pts} selected</span>` : ""}</div>
         </div>`;
       })
       .join("");

@@ -72,7 +72,10 @@ export function render(view) {
       }
     }
     const lines = [...groups.values()].sort((x, y) => y.revenue - x.revenue);
+    const web = inRange.filter((o) => o.source === "web");
     return {
+      webOrders: web.length,
+      webSales: web.reduce((s, o) => s + num(o.totalAmount), 0),
       orders: inRange.length,
       sales: inRange.reduce((s, o) => s + num(o.totalAmount), 0),
       profit: lines.reduce((s, l) => s + l.profit, 0),
@@ -97,6 +100,7 @@ export function render(view) {
       <div class="metrics" style="margin-bottom:6px">
         <div class="metric"><small>Orders</small><b>${s.orders}</b></div>
         <div class="metric"><small>Sales</small><b>${money(s.sales)}</b></div>
+        <div class="metric"><small>Website orders</small><b>${s.webOrders}</b><span class="hint" style="margin:0">${s.webOrders ? money(s.webSales) : ""}</span></div>
         <div class="metric"><small>Profit</small><b>${s.profit > 0 ? money(s.profit) : "-"}</b></div>
       </div>
       <p class="hint" style="margin:0 0 18px;max-width:680px">Sales include delivery and handling fees. Profit is worked out from the buying price saved on each product (products without a buying price are left out), so it is an estimate. Cancelled orders are not counted.</p>
@@ -132,6 +136,7 @@ export function render(view) {
     const [a, b] = range(period, from, to);
     const head = ["Product", "Units sold", "Sales", "Profit"];
     const rows = summary.lines.map((l) => [l.name, l.qty, l.revenue, l.profit > 0 ? l.profit : ""]);
+    rows.push([], ["Total orders", summary.orders, summary.sales], ["Website orders", summary.webOrders, summary.webSales]);
     const csv = "﻿" + [head, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));

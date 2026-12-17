@@ -151,7 +151,7 @@ export function render(view) {
             liveOrders.length
               ? `<div class="ocards">${liveOrders
                   .map(
-                    (o) => `<div class="oc"><div class="r"><b>#${orderNo(o)}</b><span class="badge b-${esc(o.status)}">${esc(STATUS[o.status] || o.status)}</span></div>
+                    (o) => `<div class="oc"><div class="r"><b>#${orderNo(o)}</b>${o.source === "web" ? '<span class="badge" style="color:#1D4ED8;background:#E3EEFF">WEB</span>' : ""}<span class="badge b-${esc(o.status)}">${esc(STATUS[o.status] || o.status)}</span></div>
               <div style="margin-top:6px;font-weight:600;overflow-wrap:anywhere">${esc(o.customerName || "-")}</div>
               <div class="tiny">${esc(ago(o.createdAt))}${o.deliveryType === "express" ? " · Express" : ""}${o.deliveryType === "pickup" ? " · Pickup" : ""}${o.deliveryAgentName ? " · " + esc(o.deliveryAgentName) : ""}</div>
               <div style="margin-top:8px;display:flex;align-items:center"><b>${money(o.totalAmount)}</b><a class="btn sm" style="margin-left:auto" href="#/orders/${esc(o.id)}">Open</a></div></div>`

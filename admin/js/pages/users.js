@@ -366,7 +366,7 @@ export function render(view) {
         ? orders
             .map(
               (o) => `<a href="#/orders/${esc(o.id)}" data-order style="display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--border);color:inherit;text-decoration:none">
-              <div style="flex:1;min-width:0"><div style="font-weight:600">Order #${orderNo(o)}</div>
+              <div style="flex:1;min-width:0"><div style="font-weight:600">Order #${orderNo(o)}${o.source === "web" ? ' <span class="badge" style="color:#1D4ED8;background:#E3EEFF">WEB</span>' : ""}</div>
                 <div class="hint" style="margin:0">${esc(fmtDate(o.createdAt))} · ${(o.items || []).length} ${(o.items || []).length === 1 ? "item" : "items"} · ${o.paymentMethod === "UPI" ? "UPI" : "COD"}</div></div>
               <span class="badge b-${esc(o.status)}">${esc(STATUS[o.status] || o.status)}</span>
               <b>${money(o.totalAmount)}</b></a>`

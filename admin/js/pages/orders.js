@@ -330,6 +330,7 @@ export function render(view) {
   let loadedDay = sod(Date.now());
   const extra = new Map(); // an order opened by link / search that is outside the loaded dates
   let filter = "all";
+  let webOnly = false; // the "Web orders" chip: only orders placed on the website
   let search = "";
   let openId = null;
   let detail = null;
@@ -494,7 +495,8 @@ export function render(view) {
         const dot = k === "all" ? "" : `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${on ? "#fff" : col[0]};margin-right:6px"></span>`;
         return `<button type="button" class="chip ${on ? "on" : ""}" data-f="${k}" style="${style}">${dot}${esc(l)}<small>${c[k] ?? 0}</small></button>`;
       })
-      .join("");
+      .join("") +
+      `<button type="button" class="chip ${webOnly ? "on" : ""}" data-web style="margin-left:8px;${webOnly ? "background:#1D4ED8;border-color:#1D4ED8;color:#fff" : "border-color:#E3EEFF;background:#fff;color:#1A1523"}"><i class="ti ti-world" style="margin-right:5px"></i>Web orders<small>${orders.filter((o) => o.source === "web").length}</small></button>`;
   }
 
   function drawList() {
@@ -503,6 +505,7 @@ export function render(view) {
     const rows = orders.filter(
       (o) =>
         (filter === "all" || o.status === filter) &&
+        (!webOnly || o.source === "web") &&
         (!q || orderNo(o).toLowerCase().includes(q) || String(o.orderNumber).includes(q) ||
           (o.customerName || "").toLowerCase().includes(q) || (o.customerPhone || "").includes(q))
     );
@@ -521,6 +524,7 @@ export function render(view) {
       .map((o) => {
         const col = statusColor(o.status);
         const tags =
+          (o.source === "web" ? tag("WEB", "#1D4ED8", "#E3EEFF") : "") +
           (o.deliveryType === "express" ? tag("Express", "#C2570C", "#FFE9D6") : "") +
           (o.deliveryType === "pickup" ? tag("Pickup", "#475569", "#E8EDF3") : "") +
           (paidOnline(o) ? tag("UPI paid", "#1F7A3D", "#E6F5EA") : "") +
@@ -564,6 +568,7 @@ export function render(view) {
     const refundDue = Number(o.refundDue) || 0;
     detail.body.innerHTML = `
       <div class="steps"><span class="badge b-${esc(o.status)}">${esc(STATUS[o.status] || o.status)}</span>
+        ${o.source === "web" ? '<span class="badge" style="color:#1D4ED8;background:#E3EEFF"><i class="ti ti-world"></i> Placed from website</span>' : ""}
         ${o.deliveryType === "express" ? '<span class="badge b-warn">Express</span>' : ""}
         ${pickup ? '<span class="badge b-ok">Pickup</span>' : ""}
         <span class="badge b-muted">${esc(payLabel(o))}</span>
@@ -744,6 +749,11 @@ export function render(view) {
       to = 0;
       paintPeriods();
       subscribe();
+      return;
+    }
+    if (e.target.closest("[data-web]")) {
+      webOnly = !webOnly;
+      drawList();
       return;
     }
     const chip = e.target.closest("[data-f]");
