@@ -148,6 +148,25 @@ function reorder(order) {
   });
 }
 
+
+/**
+ * The heavy-item charge of each cart / order line (same rule as the app and the server's payment check): a per-item product charges
+ * every line by its quantity, a once-per-order product puts its charge on its first line only. All 0 when the admin's master switch is
+ * off or the customer collects from the shop.
+ */
+function heavyPerLine(lines, productOf, masterOn, pickup) {
+  if (!masterOn || pickup) return lines.map(() => 0);
+  const seen = new Set();
+  return lines.map((l) => {
+    const p = productOf(l.productId);
+    const c = p && p.heavyEnabled === true ? Number(p.heavyCharge) || 0 : 0;
+    const q = Number(l.qty) || 0;
+    if (!(c > 0) || q <= 0) return 0;
+    if (p.heavyMode === "order") { if (seen.has(l.productId)) return 0; seen.add(l.productId); return c; }
+    return c * q;
+  });
+}
+
 // ---- cart numbers (the bill) ------------------------------------------------------------------------------------------
 const cartCount = () => S.cart.reduce((n, l) => n + (Number(l.qty) || 0), 0);
 function bill() {
@@ -156,7 +175,18 @@ function bill() {
   const f = S.fees, free = !!(S.profile && S.profile.freeDelivery === true);
   const delivery = free ? 0 : (f.deliveryFee > 0 && items < f.freeDeliveryAbove) ? f.deliveryFee : 0;
   const handling = Math.max(0, Number(f.handlingFee) || 0);
-  return { items, savings: Math.max(0, orig - items), delivery, handling, total: items + delivery + handling, free, showDelivery: f.deliveryFee > 0 || free };
+  // A far village carries an extra delivery charge set by the admin, on top of the delivery fee.
+  const vil = S.villages.find((v) => v.id === String((S.profile && S.profile.villageId) || ""));
+  const extra = Math.max(0, Number(vil && vil.extraFee) || 0);
+  // Heavy products carry their own charge (none when the admin has switched heavy item charges off).
+  const heavy = heavyPerLine(S.cart, (id) => S.pById.get(id), f.heavyEnabled !== false, false).reduce((n, x) => n + x, 0);
+  return { items, savings: Math.max(0, orig - items), delivery, extra, heavy, handling, total: items + delivery + extra + heavy + handling, free, showDelivery: f.deliveryFee > 0 || free };
+}
+/** " · +₹20 heavy item charge" under a heavy product in the cart (nothing when it carries no charge or the admin switched it off). */
+function heavyNote(l) {
+  const p = S.pById.get(l.productId);
+  if (!p || S.fees.heavyEnabled === false || p.heavyEnabled !== true || !(Number(p.heavyCharge) > 0)) return "";
+  return ` &middot; +${rupee(p.heavyCharge)} heavy item charge${p.heavyMode === "order" ? " (once per order)" : ""}`;
 }
 function lineWarning(l) {
   if (!S.loaded.p) return "";
@@ -368,7 +398,7 @@ function drawCart() {
     const img = safeUrl(l.imageUrl);
     const warn = lineWarning(l);
     return `<div class="ln${warn ? " bad" : ""}"><a class="im" href="#/p/${encodeURIComponent(l.productId)}" data-cartclose aria-label="${esc(l.name)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : esc(String(l.name || "?").charAt(0).toUpperCase())}</a>
-      <div class="li"><b>${esc(l.name)}</b><small>${esc(l.variantLabel || l.unit || "")} &middot; ${rupee(l.price)}</small>${warn ? `<em>${esc(warn)}</em>` : ""}${stepper(id, l.qty)}</div>
+      <div class="li"><b>${esc(l.name)}</b><small>${esc(l.variantLabel || l.unit || "")} &middot; ${rupee(l.price)}${heavyNote(l)}</small>${warn ? `<em>${esc(warn)}</em>` : ""}${stepper(id, l.qty)}</div>
       <div class="lr"><div class="p">${rupee((Number(l.price) || 0) * (Number(l.qty) || 0))}</div><button class="rm" type="button" data-rm="${esc(id)}">Remove</button></div></div>`;
   }).join("");
   const b = bill(), f = S.fees;
@@ -381,6 +411,8 @@ function drawCart() {
     ${b.savings > 0 ? `<div class="sv"><span>You save</span><span>${rupee(b.savings)}</span></div>` : ""}
     <div><span>Item total</span><span>${rupee(b.items)}</span></div>
     ${b.showDelivery ? `<div><span>Delivery fee</span>${b.delivery > 0 ? `<span>${rupee(b.delivery)}</span>` : `<span class="g">Free</span>`}</div>` : ""}
+    ${b.extra > 0 ? `<div><span>Extra delivery charge</span><span>${rupee(b.extra)}</span></div>` : ""}
+    ${b.heavy > 0 ? `<div><span>Heavy item charge</span><span>${rupee(b.heavy)}</span></div>` : ""}
     ${b.handling > 0 ? `<div><span>Handling fee</span><span>${rupee(b.handling)}</span></div>` : ""}
     <div class="tt"><span>To pay</span><span>${rupee(b.total)}</span></div>
     <p class="hint">Express delivery or collecting from the shop can be chosen at checkout.</p></div>
@@ -529,7 +561,7 @@ function startListening(uid) {
     const d = s.exists() ? s.data() : {};
     const num = (v, dflt) => (typeof v === "number" && isFinite(v) ? v : dflt);
     S.fees = { deliveryFee: num(d.deliveryFee, FEE_DEFAULTS.deliveryFee), freeDeliveryAbove: num(d.freeDeliveryAbove, FEE_DEFAULTS.freeDeliveryAbove), handlingFee: num(d.handlingFee, FEE_DEFAULTS.handlingFee),
-      expressEnabled: d.expressEnabled, expressFee: d.expressFee, codEnabled: d.codEnabled, pickupEnabled: d.pickupEnabled, pickupFee: d.pickupFee };
+      expressEnabled: d.expressEnabled, expressFee: d.expressFee, codEnabled: d.codEnabled, pickupEnabled: d.pickupEnabled, pickupFee: d.pickupFee, heavyEnabled: d.heavyEnabled };
     refreshCartUi();
   }, () => {});
   onSnapshot(collection(db, "villages"), (s) => { S.villages = mapDocs(s); S.loaded.v = true; refreshCartUi(); }, () => { S.loaded.v = true; refreshCartUi(); });

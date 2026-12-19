@@ -131,7 +131,7 @@ function billHtml(o) {
   const its = itemsOf(o);
   const itemsTotal = its.reduce((n, i) => n + (Number(i.price) || 0) * (Number(i.qty) || 0), 0);
   const saved = its.reduce((n, i) => n + (Number(i.mrp) > Number(i.price) ? (Number(i.mrp) - Number(i.price)) * (Number(i.qty) || 0) : 0), 0);
-  const handling = Number(o.handlingFee) || 0, del = Number(o.deliveryFee) || 0;
+  const handling = Number(o.handlingFee) || 0, del = Number(o.deliveryFee) || 0, extra = Number(o.extraDeliveryFee) || 0, heavy = Number(o.heavyCharge) || 0;
   const delLabel = isExpress(o) ? "Express delivery fee" : isPickup(o) ? "Pickup fee" : "Delivery fee";
   let pay;
   if (o.paymentMethod === "QR") pay = o.paymentStatus === "paid" ? "Payment : Pay by QR, paid" : "Payment : Pay by QR, not paid yet";
@@ -145,6 +145,8 @@ function billHtml(o) {
     <div class="mbill"><div class="sl"><span>Item total</span><span>${money(itemsTotal)}</span></div>
     ${saved > 0 ? `<div class="sl ok"><span>You saved</span><span>${money(saved)}</span></div>` : ""}
     <div class="sl"><span>${delLabel}</span><span>${del > 0 ? money(del) : "Free"}</span></div>
+    ${extra > 0 ? `<div class="sl"><span>Extra delivery charge</span><span>${money(extra)}</span></div>` : ""}
+    ${heavy > 0 ? `<div class="sl"><span>Heavy item charge</span><span>${money(heavy)}</span></div>` : ""}
     ${handling > 0 ? `<div class="sl"><span>Handling fee</span><span>${money(handling)}</span></div>` : ""}
     <div class="sl tot"><span>Total</span><span>${money(o.totalAmount)}</span></div></div>
     <p class="mmeta" style="margin:10px 0 0">${X.esc(pay)}</p>

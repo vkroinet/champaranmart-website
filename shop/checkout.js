@@ -25,13 +25,32 @@ function orderCode() {
   return out;
 }
 
+
+/**
+ * The heavy-item charge of each cart / order line (same rule as the app and the server's payment check): a per-item product charges
+ * every line by its quantity, a once-per-order product puts its charge on its first line only. All 0 when the admin's master switch is
+ * off or the customer collects from the shop.
+ */
+function heavyPerLine(lines, productOf, masterOn, pickup) {
+  if (!masterOn || pickup) return lines.map(() => 0);
+  const seen = new Set();
+  return lines.map((l) => {
+    const p = productOf(l.productId);
+    const c = p && p.heavyEnabled === true ? Number(p.heavyCharge) || 0 : 0;
+    const q = Number(l.qty) || 0;
+    if (!(c > 0) || q <= 0) return 0;
+    if (p.heavyMode === "order") { if (seen.has(l.productId)) return 0; seen.add(l.productId); return c; }
+    return c * q;
+  });
+}
+
 // ---- fees (same rules as the app's FeeSettings) --------------------------------------------------------------------------
 function fees(d) {
   d = d || X.S.fees || {};
   return {
     deliveryFee: num(d.deliveryFee, 25), freeDeliveryAbove: num(d.freeDeliveryAbove, 99), handlingFee: Math.max(0, num(d.handlingFee, 5)),
     expressEnabled: d.expressEnabled !== false, expressFee: Math.max(0, num(d.expressFee, 30)),
-    codEnabled: d.codEnabled !== false, pickupEnabled: d.pickupEnabled !== false, pickupFee: Math.max(0, num(d.pickupFee, 0))
+    codEnabled: d.codEnabled !== false, pickupEnabled: d.pickupEnabled !== false, pickupFee: Math.max(0, num(d.pickupFee, 0)), heavyEnabled: d.heavyEnabled !== false
   };
 }
 function deliveryFeeFor(f, items, type, free) {
@@ -53,7 +72,13 @@ function totals() {
   const count = S.cart.reduce((n, l) => n + (Number(l.qty) || 0), 0);
   const free = !!(S.profile && S.profile.freeDelivery === true);
   const delivery = deliveryFeeFor(f, items, type, free);
-  return { items, count, delivery, handling: f.handlingFee, total: items + delivery + f.handlingFee, type, f, free };
+  // A far village carries an extra delivery charge set by the admin (never for pickup).
+  const vil = S.villages.find((v) => v.id === String((S.profile && S.profile.villageId) || ""));
+  const extra = type === "pickup" ? 0 : Math.max(0, Number(vil && vil.extraFee) || 0);
+  // Heavy products carry their own charge (per item or once per order); none for pickup or when the admin switched it off.
+  const heavyOf = (pickup) => heavyPerLine(S.cart, (id) => S.pById.get(id), f.heavyEnabled, pickup).reduce((n, x) => n + x, 0);
+  const heavy = heavyOf(type === "pickup");
+  return { items, count, delivery, extra, heavy, heavyStd: heavyOf(false), handling: f.handlingFee, total: items + delivery + extra + heavy + f.handlingFee, type, f, free };
 }
 
 // ---- delivery area (same rules as the app's serviceStateFor) -----------------------------------------------------------
@@ -183,6 +208,8 @@ async function place() {
       const feesSnap = await tx.get(doc(db, "settings", "fees"));
       const limitSnap = await tx.get(doc(db, "settings", "orderLimit"));
       const userSnap = await tx.get(doc(db, "users", uid));
+      const villageId = userSnap.exists() ? String(userSnap.data().villageId || "") : "";
+      const villageSnap = villageId && villageId !== "unlisted" ? await tx.get(doc(db, "villages", villageId)) : null;
       const ids = [...new Set(lines.map((l) => l.productId))];
       const snaps = {};
       for (const id of ids) snaps[id] = await tx.get(doc(db, "products", id));
@@ -195,7 +222,13 @@ async function place() {
       const freeDelivery = userSnap.exists() && userSnap.data().freeDelivery === true;
       const deliveryFee = deliveryFeeFor(f, itemsTotal, type, freeDelivery);
       const handlingFee = f.handlingFee;
-      const total = itemsTotal + deliveryFee + handlingFee;
+      // A far village carries an extra delivery charge set by the admin (never for pickup), stored on the order as its own line.
+      const extraDeliveryFee = type === "pickup" || !villageSnap || !villageSnap.exists() ? 0 : Math.max(0, Number(villageSnap.data().extraFee) || 0);
+      const baseTotal = itemsTotal + deliveryFee + extraDeliveryFee + handlingFee;
+      // Heavy products add their own charge (per item or once per order) unless the admin switched it off or the customer collects; each line carries its share.
+      const heavyOfLine = heavyPerLine(lines, (id) => (snaps[id] && snaps[id].exists() ? snaps[id].data() : null), f.heavyEnabled, type === "pickup");
+      const heavyCharge = heavyOfLine.reduce((n, x) => n + x, 0);
+      const total = baseTotal + heavyCharge;
       const nextNumber = (counterSnap.exists() ? Number(counterSnap.data().lastNumber) || 0 : 0) + 1;
 
       // 2. stock check for every line, all problems together (a product with sizes keeps its stock in the size)
@@ -236,10 +269,21 @@ async function place() {
       });
       tx.set(doc(db, "counters", "orders"), { lastNumber: nextNumber });
       const now = Date.now();
+      // A line of a third-party product carries its vendor and what the vendor gets per item (stamped now, so later edits never change this order).
+      const orderLines = lines.map((it, i) => {
+        const p = snaps[it.productId] && snaps[it.productId].exists() ? snaps[it.productId].data() : null;
+        if (!p || !p.vendorId) return it;
+        const vs = Array.isArray(p.variants) ? p.variants : [];
+        const v = sizeIndex[i] >= 0 ? vs[sizeIndex[i]] : null;
+        let pay;
+        if (p.vendorModel === "pct") pay = (it.price * (100 - Math.min(100, Math.max(0, Number(p.vendorPct) || 0)))) / 100;
+        else pay = v && Number(v.vendorCost) > 0 ? Number(v.vendorCost) : Number(p.vendorCost) || 0;
+        return { ...it, vendorId: String(p.vendorId), vendorName: String(p.vendorName || ""), vendorPay: Math.round(Math.max(0, pay) * 100) / 100 };
+      }).map((it, i) => (heavyOfLine[i] > 0 ? { ...it, heavyFee: heavyOfLine[i] } : it));
       tx.set(orderRef, {
         id: orderRef.id, orderNumber: nextNumber, orderCode: code, customerId: uid,
         customerName: String(profile.name || ""), customerPhone: String(addr.contactPhone || "") || String(profile.phone || ""),
-        items: lines, totalItems, totalAmount: total, deliveryFee, handlingFee, deliveryType: type, status: "placed",
+        items: orderLines, totalItems, totalAmount: total, deliveryFee, extraDeliveryFee, heavyCharge, handlingFee, deliveryType: type, status: "placed",
         address: addressText, lat: 0, lng: 0, source: "web", paymentMethod: "COD", paymentStatus: "", razorpayOrderId: "", razorpayPaymentId: "",
         qrClaimedAt: 0, paidVia: "", paidAt: 0, paymentConfirmedBy: "", deliveryAgentId: "", deliveryAgentName: "", deliveryAgentPhone: "",
         assignedAt: 0, createdAt: now, updatedAt: now, packedAt: 0, outForDeliveryAt: 0, deliveredAt: 0, deliveryPhotoPath: "",
@@ -303,7 +347,8 @@ function optionsCard() {
   return `<section class="ckc"><h2><span class="n">2</span>Delivery option</h2>
     ${row("standard", "Standard delivery", stdSub, std)}
     ${f.expressEnabled ? row("express", "Express delivery", "Reaches you in 30-45 minutes", rupee(f.expressFee)) : ""}
-    ${f.pickupEnabled ? row("pickup", "Collect from the shop", "No delivery, you come to the shop", f.pickupFee > 0 ? rupee(f.pickupFee) : "Free") : ""}</section>`;
+    ${f.pickupEnabled ? row("pickup", "Collect from the shop", "No delivery, you come to the shop", f.pickupFee > 0 ? rupee(f.pickupFee) : "Free") : ""}
+    ${t.heavyStd > 0 ? `<p class="mut" style="margin:8px 0 0">+${rupee(t.heavyStd)} heavy item charge for heavy items in your cart (not charged if you collect from the shop)</p>` : ""}</section>`;
 }
 function paymentCard() {
   const f = fees();
@@ -338,6 +383,8 @@ function summaryHtml() {
     ${lines.map((l) => `<div class="sl${X.lineWarning(l) ? " bad" : ""}"><span>${esc(l.name)}<small>${esc(l.variantLabel || l.unit || "")} x ${Number(l.qty) || 0}${X.lineWarning(l) ? ` &middot; <em>${esc(X.lineWarning(l))}</em>` : ""}</small></span><span>${rupee((Number(l.price) || 0) * (Number(l.qty) || 0))}</span></div>`).join("")}
     <div class="bill"><div><span>Item total</span><span>${rupee(t.items)}</span></div>
     <div><span>${t.type === "pickup" ? "Pickup fee" : t.type === "express" ? "Express delivery" : "Delivery fee"}</span>${t.delivery > 0 ? `<span>${rupee(t.delivery)}</span>` : `<span class="g">Free</span>`}</div>
+    ${t.extra > 0 ? `<div><span>Extra delivery charge</span><span>${rupee(t.extra)}</span></div>` : ""}
+    ${t.heavy > 0 ? `<div><span>Heavy item charge</span><span>${rupee(t.heavy)}</span></div>` : ""}
     ${t.handling > 0 ? `<div><span>Handling fee</span><span>${rupee(t.handling)}</span></div>` : ""}
     <div class="tt"><span>To pay</span><span>${rupee(t.total)}</span></div></div>
     ${bad.length ? `<p class="warn">Some items need attention. <button type="button" class="lnk" data-ck-cart>Update your cart</button></p>` : ""}
