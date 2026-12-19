@@ -66,8 +66,9 @@ export function render(view) {
         const g = groups.get(key) || { key, name: it.name || "-", qty: 0, revenue: 0, profit: 0 };
         g.qty += num(it.qty) || 0;
         g.revenue += num(it.price) * (num(it.qty) || 0);
-        const buy = buying.get(key) || 0;
-        if (buy > 0) g.profit += (num(it.price) - buy) * (num(it.qty) || 0);
+        // A third-party line is stamped with what the vendor gets per item (vendorPay); the shop keeps the rest.
+        const buy = it.vendorId ? num(it.vendorPay) : buying.get(key) || 0;
+        if (buy > 0 || it.vendorId) g.profit += (num(it.price) - buy) * (num(it.qty) || 0);
         groups.set(key, g);
       }
     }

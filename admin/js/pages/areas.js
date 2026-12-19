@@ -56,7 +56,7 @@ export function render(view) {
       .map(
         (v) => `<div class="row-card" data-id="${esc(v.id)}" tabindex="0" role="button">
         <div style="width:40px;height:40px;border-radius:12px;background:var(--surface);display:grid;place-items:center;flex:none"><i class="ti ti-map-pin"></i></div>
-        <div><div class="t">${esc(v.name)}</div><div class="s">${v.active !== false ? "Customers can order" : "Not allowed"}</div></div>
+        <div><div class="t">${esc(v.name)}</div><div class="s">${v.active !== false ? "Customers can order" : "Not allowed"}${Number(v.extraFee) > 0 ? ` · <b>+₹${Number(v.extraFee)} extra delivery</b>` : ""}</div></div>
         <div class="r"><label class="sw" title="Allow orders from this village"><input type="checkbox" data-sw="${esc(v.id)}" ${v.active !== false ? "checked" : ""} aria-label="Allow orders from ${esc(v.name)}"><span></span></label></div></div>`
       )
       .join("");
@@ -91,15 +91,17 @@ export function render(view) {
     box._groups = arr;
   }
 
-  async function addVillage(name) {
+  async function addVillage(name, extraFee = 0) {
     const ref = doc(collection(db, "villages"));
-    await setDoc(ref, { id: ref.id, name: name.trim(), active: true, createdAt: Date.now() });
+    await setDoc(ref, { id: ref.id, name: name.trim(), active: true, createdAt: Date.now(), extraFee });
   }
 
   function openForm(existing) {
     const m = modal({ title: existing ? "Edit village" : "Add village" });
     m.body.innerHTML = `
       <div class="field"><label class="f" for="v-name">Village name *</label><input class="in" id="v-name" value="${esc(existing ? existing.name : "")}" maxlength="80"></div>
+      <div class="field"><label class="f" for="v-extra">Extra delivery charge (₹)</label><input class="in" id="v-extra" type="number" min="0" step="1" inputmode="decimal" placeholder="0" value="${existing && Number(existing.extraFee) > 0 ? esc(String(Number(existing.extraFee))) : ""}">
+        <p class="hint" style="margin:4px 0 0">For a far village. Added on top of the normal delivery fee, even above the free-delivery amount. Not charged when the customer collects from the shop. Leave empty or 0 for no extra charge.</p></div>
       <p class="err-line" id="verr" role="alert"></p>`;
     m.footer.innerHTML = `
       ${existing ? '<button class="btn ghost" type="button" id="del" style="color:var(--err);margin-right:auto"><i class="ti ti-trash"></i> Delete</button>' : ""}
@@ -139,9 +141,15 @@ export function render(view) {
           err.textContent = existing ? "A village with this name already exists." : "This village is already on the list.";
           return;
         }
+        const extraRaw = $("#v-extra", m.body).value.trim();
+        const extraFee = extraRaw === "" ? 0 : Number(extraRaw);
+        if (!Number.isFinite(extraFee) || extraFee < 0) {
+          err.textContent = "Extra delivery charge must be 0 or more.";
+          return;
+        }
         try {
-          if (existing) await updateDoc(doc(db, "villages", existing.id), { name });
-          else await addVillage(name);
+          if (existing) await updateDoc(doc(db, "villages", existing.id), { name, extraFee });
+          else await addVillage(name, extraFee);
           toast(existing ? "Village updated" : "Village added");
           m.close();
         } catch (e) {

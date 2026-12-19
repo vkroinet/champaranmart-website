@@ -2,7 +2,7 @@ import { db, doc, onSnapshot, setDoc } from "../fb.js";
 import { $, esc, toast, errMsg, busy } from "../ui.js";
 
 // Same defaults as the app (FeeSettings.kt). They apply until the admin saves their own.
-const DEFAULTS = { deliveryFee: 25, freeDeliveryAbove: 99, handlingFee: 5, expressFee: 30, expressEnabled: true, pickupEnabled: true, pickupFee: 0, upiEnabled: true, codEnabled: true, qrEnabled: false, upiId: "", upiPayeeName: "" };
+const DEFAULTS = { deliveryFee: 25, freeDeliveryAbove: 99, handlingFee: 5, expressFee: 30, expressEnabled: true, pickupEnabled: true, pickupFee: 0, heavyEnabled: true, upiEnabled: true, codEnabled: true, qrEnabled: false, upiId: "", upiPayeeName: "" };
 // A UPI ID looks like name@bank. "Pay by QR" needs one, and is OFF until the admin switches it on.
 const UPI_ID_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z]{2,64}$/;
 const ref = () => doc(db, "settings", "fees");
@@ -42,6 +42,11 @@ export function render(view) {
         <p class="hint" style="margin:0 0 12px">Customers can choose to collect their order from the shop. The pickup fee replaces the delivery fee and is always charged (enter 0 for free pickup). The handling fee still applies.</p>
         <label class="chk" style="margin-bottom:14px"><span class="sw"><input type="checkbox" id="f-pick-on" ${f.pickupEnabled !== false ? "checked" : ""}><span></span></span><span id="pick-label"></span></label>
         <div class="field" style="max-width:260px"><label class="f" for="f-pick">Pickup fee (₹)</label><input class="in" id="f-pick" inputmode="decimal" value="${esc(f.pickupFee)}"></div>
+      </div>
+      <div class="card" style="max-width:640px;margin-bottom:16px">
+        <h2 style="font-size:17px;margin:0 0 4px">Heavy item charges</h2>
+        <p class="hint" style="margin:0 0 12px">Some products can carry an extra charge for carrying them (set on each product in Products). This switch stops or starts every heavy item charge at once; the amounts on the products stay as they are. A change applies at once, to new orders.</p>
+        <label class="chk"><span class="sw"><input type="checkbox" id="f-heavy-on" ${f.heavyEnabled !== false ? "checked" : ""}><span></span></span><span id="heavy-label"></span></label>
       </div>
       <div class="card" style="max-width:640px;margin-bottom:16px">
         <h2 style="font-size:17px;margin:0 0 4px">Payment methods</h2>
@@ -91,6 +96,7 @@ export function render(view) {
     const on = $("#f-exp-on", view).checked;
     $("#exp-label", view).textContent = on ? "Express delivery is ON" : "Express delivery is OFF";
     $("#pick-label", view).textContent = $("#f-pick-on", view).checked ? "Collect from the shop is ON" : "Collect from the shop is OFF";
+    $("#heavy-label", view).textContent = $("#f-heavy-on", view).checked ? "Heavy item charges are ON" : "Heavy item charges are OFF";
     $("#upi-label", view).textContent = $("#f-upi-on", view).checked ? "UPI (online payment) is ON" : "UPI (online payment) is OFF";
     $("#cod-label", view).textContent = $("#f-cod-on", view).checked ? "Cash on Delivery is ON" : "Cash on Delivery is OFF";
     $("#qr-label", view).textContent = $("#f-qr-on", view).checked ? "QR payment is ON" : "QR payment is OFF";
@@ -108,6 +114,7 @@ export function render(view) {
     const pick = val("#f-pick");
     if (!$("#f-pick-on", view).checked) lines.push("Pickup: switched OFF. Customers only see delivery options.");
     else if (pick != null && !isNaN(pick)) lines.push(pick > 0 ? `Pickup: ${fmt(pick)} fee, always.` : "Pickup: free (handling fee still applies).");
+    if (!$("#f-heavy-on", view).checked) lines.push("Heavy item charges: switched OFF. No product charges extra.");
     if (!$("#f-upi-on", view).checked) lines.push("UPI: switched OFF. Customers can only pay Cash on Delivery.");
     if (!$("#f-cod-on", view).checked) lines.push("Cash on Delivery: switched OFF. Customers must pay online (UPI).");
     const upiId = ($("#f-upiid", view).value || "").trim();
@@ -208,6 +215,25 @@ export function render(view) {
       toast(on ? "Collect from the shop ON" : "Collect from the shop OFF");
     } catch (err) {
       box.checked = saved.pickupEnabled !== false;
+      renderLabel();
+      renderPreview();
+      toast(errMsg(err), "err");
+    }
+  });
+
+  // Heavy item charges master switch applies at once too (the charge on each product stays as set).
+  view.addEventListener("change", async (e) => {
+    if (!e.target.matches("#f-heavy-on")) return;
+    const box = e.target;
+    const on = box.checked;
+    renderLabel();
+    renderPreview();
+    try {
+      await setDoc(ref(), { heavyEnabled: on }, { merge: true });
+      saved.heavyEnabled = on;
+      toast(on ? "Heavy item charges ON" : "Heavy item charges OFF");
+    } catch (err) {
+      box.checked = saved.heavyEnabled !== false;
       renderLabel();
       renderPreview();
       toast(errMsg(err), "err");

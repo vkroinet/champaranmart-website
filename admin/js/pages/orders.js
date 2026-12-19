@@ -41,7 +41,7 @@ const itemsTotal = (o) => (o.items || []).reduce((a, i) => a + (Number(i.price) 
 const handlingOf = (o) =>
   o.handlingFee != null && o.handlingFee >= 0
     ? o.handlingFee
-    : Math.max(0, (Number(o.totalAmount) || 0) - itemsTotal(o) - (Number(o.deliveryFee) || 0));
+    : Math.max(0, (Number(o.totalAmount) || 0) - itemsTotal(o) - (Number(o.deliveryFee) || 0) - (Number(o.extraDeliveryFee) || 0) - (Number(o.heavyCharge) || 0));
 const payLabel = (o) =>
   o.paymentMethod === "UPI" ? (o.paymentStatus === "paid" ? "UPI paid" : "UPI") : o.paymentMethod === "QR" ? "QR" : "COD";
 
@@ -105,13 +105,13 @@ const rupee = (n) => {
 /** The message drafted for the customer; the admin can edit it before sending. */
 function removeMessage(o, item, reason, addedFee = 0, freeAbove = 0) {
   const amount = (Number(item.price) || 0) * qtyOf(item);
-  const newTotal = Math.max(0, (Number(o.totalAmount) || 0) - amount + addedFee);
+  const newTotal = Math.max(0, (Number(o.totalAmount) || 0) - amount - (Number(item.heavyFee) || 0) + addedFee);
   const name = String(o.customerName || "").trim() || "ग्राहक";
   const why =
     reason === "not_fresh" ? "आज ताज़ा नहीं मिल पाया" : reason === "price_changed" ? "का रेट बदल गया है" : "अभी स्टॉक में नहीं है";
   const msg = `नमस्ते ${name} जी, आपके ऑर्डर #${orderNo(o)} में "${item.name}" ${why}, इसलिए उसे हटा दिया गया है। बाकी सामान समय पर पहुँचेगा। नया कुल: ₹${rupee(newTotal)}। असुविधा के लिए खेद है।`;
   const withFee = addedFee > 0 ? `${msg} बाकी सामान ₹${rupee(freeAbove)} से कम का रह गया है, इसलिए ₹${rupee(addedFee)} डिलीवरी चार्ज लगेगा।` : msg;
-  return paidOnline(o) ? `${withFee} ₹${rupee(amount - addedFee)} आपके खाते में वापस भेज दिए जाएँगे।` : withFee;
+  return paidOnline(o) ? `${withFee} ₹${rupee(amount + (Number(item.heavyFee) || 0) - addedFee)} आपके खाते में वापस भेज दिए जाएँगे।` : withFee;
 }
 
 async function removeItem(o, index, line, reason, message) {
@@ -132,6 +132,8 @@ async function removeItem(o, index, line, reason, message) {
     if (items.length <= 1) throw new Error("This is the last item. Cancel the order instead.");
     const now = Date.now();
     const amount = (Number(cur.price) || 0) * qtyOf(cur);
+    // The line's heavy-item charge (if any) goes with it.
+    const lineHeavy = Math.max(0, Number(cur.heavyFee) || 0);
     const addedFee = feeToAdd(order, amount, feesFrom(feeSnap), !!(userSnap && userSnap.exists() && userSnap.data().freeDelivery === true));
     const removed = {
       productId: cur.productId || "", name: cur.name || "", unit: cur.unit || "", price: Number(cur.price) || 0,
@@ -140,12 +142,13 @@ async function removeItem(o, index, line, reason, message) {
     const upd = {
       items: items.filter((_, i) => i !== index),
       removedItems: [...(Array.isArray(order.removedItems) ? order.removedItems : []), removed],
-      totalAmount: Math.max(0, (Number(order.totalAmount) || 0) - amount + addedFee),
+      totalAmount: Math.max(0, (Number(order.totalAmount) || 0) - amount - lineHeavy + addedFee),
       updatedAt: now
     };
+    if (lineHeavy > 0) upd.heavyCharge = Math.max(0, (Number(order.heavyCharge) || 0) - lineHeavy);
     if (addedFee > 0) upd.deliveryFee = addedFee;
     if (paidOnline(order)) {
-      upd.refundDue = (Number(order.refundDue) || 0) + (amount - addedFee);
+      upd.refundDue = (Number(order.refundDue) || 0) + (amount + lineHeavy - addedFee);
       upd.refundStatus = "pending";
     }
     tx.update(ref, upd);
@@ -168,7 +171,7 @@ async function openRemoveDialog(o, index, item) {
         .join("")}</div>
     <div class="field"><label class="f" for="rmsg">Message to customer (you can edit it)</label>
       <textarea class="in" id="rmsg" rows="5"></textarea></div>
-    ${paidOnline(o) ? `<div class="hint" style="color:var(--err)">This order was paid online. ${esc(money(amount - addedFee))} has to be refunded from Razorpay; the order will show "Refund pending" until you mark it done.</div>` : ""}
+    ${paidOnline(o) ? `<div class="hint" style="color:var(--err)">This order was paid online. ${esc(money(amount + (Number(item.heavyFee) || 0) - addedFee))} has to be refunded from Razorpay; the order will show "Refund pending" until you mark it done.</div>` : ""}
     ${addedFee > 0 ? `<div class="hint" style="color:var(--brand-dark,#9A1B26)">The items left will be below ${esc(money(ctx.fees.freeDeliveryAbove))}, so the delivery charge of ${esc(money(addedFee))} is ${paidOnline(o) ? "taken out of the refund" : "added to this order (it is already in the new total)"}.</div>` : ""}`;
   m.footer.innerHTML = `<button class="btn ghost" type="button" data-no>Cancel</button>
     <button class="btn danger" type="button" data-go>Remove and notify</button>`;
@@ -262,6 +265,8 @@ function printBill(o) {
   <table style="width:100%;border-collapse:collapse">${rows}</table><hr>
   <table style="width:100%"><tr><td>Items</td><td style="text-align:right">${money(itemsTotal(o))}</td></tr>
   <tr><td>${o.deliveryType === "pickup" ? "Pickup fee" : "Delivery"}</td><td style="text-align:right">${money(o.deliveryFee)}</td></tr>
+  ${Number(o.extraDeliveryFee) > 0 ? `<tr><td>Extra delivery</td><td style="text-align:right">${money(o.extraDeliveryFee)}</td></tr>` : ""}
+  ${Number(o.heavyCharge) > 0 ? `<tr><td>Heavy item charge</td><td style="text-align:right">${money(o.heavyCharge)}</td></tr>` : ""}
   <tr><td>Handling</td><td style="text-align:right">${money(handlingOf(o))}</td></tr>
   <tr><td><b>Total</b></td><td style="text-align:right"><b>${money(o.totalAmount)}</b></td></tr></table>
   <p style="text-align:center">${esc(payLabel(o))}<br>Thank you!</p>
@@ -591,11 +596,17 @@ export function render(view) {
       <div class="items">${(o.items || [])
         .map(
           (i, idx) => `<div class="it">${i.imageUrl ? `<img class="thumb" src="${esc(i.imageUrl)}" alt="">` : '<div class="thumb ph"><i class="ti ti-photo"></i></div>'}
-          <div class="nm"><b>${esc(i.name)}</b><div class="s muted">${esc(i.unit)} · ${money(i.price)} x ${qtyOf(i)}</div>${
+          <div class="nm"><b>${esc(i.name)}</b><div class="s muted">${esc(i.unit)} · ${money(i.price)} x ${qtyOf(i)}</div>${i.vendorId ? `<div style="margin-top:3px"><span class="badge b-warn" style="font-size:11px">3rd party</span> <span class="muted" style="font-size:12.5px">${esc(i.vendorName || "Vendor")}</span></div>` : ""}${
             removable ? `<button class="btn ghost sm" type="button" data-rm="${idx}" style="margin-top:6px;color:var(--err);border-color:var(--err)">Item nahi hai</button>` : ""
           }</div><b>${money(Number(i.price) * qtyOf(i))}</b></div>`
         )
         .join("")}</div>
+      ${(() => {
+        // Packing note: what has to be collected from third-party vendors for this order.
+        const by = new Map();
+        (o.items || []).forEach((i) => i.vendorId && by.set(i.vendorName || "Vendor", (by.get(i.vendorName || "Vendor") || 0) + qtyOf(i)));
+        return by.size ? `<div class="hint" style="margin:-6px 0 10px;color:var(--warn);font-weight:700"><i class="ti ti-building-store"></i> Collect from vendor: ${[...by].map(([n, q]) => `${q} item${q === 1 ? "" : "s"} from ${esc(n)}`).join(", ")}</div>` : "";
+      })()}
       ${
         canChangeItems(o) && (o.items || []).length === 1 && removedList.length
           ? '<div class="hint" style="margin-top:6px">Only one item is left. To take it out, cancel the whole order.</div>'
@@ -615,6 +626,8 @@ export function render(view) {
       <div class="bill">
         <div><span>Items</span><span>${money(itemsTotal(o))}</span></div>
         <div><span>${o.deliveryType === "pickup" ? "Pickup fee" : "Delivery fee"}</span><span>${money(o.deliveryFee)}</span></div>
+        ${Number(o.extraDeliveryFee) > 0 ? `<div><span>Extra delivery charge</span><span>${money(o.extraDeliveryFee)}</span></div>` : ""}
+        ${Number(o.heavyCharge) > 0 ? `<div><span>Heavy item charge</span><span>${money(o.heavyCharge)}</span></div>` : ""}
         <div><span>Handling fee</span><span>${money(handlingOf(o))}</span></div>
         <div class="tot"><span>Total</span><span>${money(o.totalAmount)}</span></div>
       </div>
