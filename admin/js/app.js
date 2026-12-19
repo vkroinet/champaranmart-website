@@ -20,6 +20,7 @@ if (window.top !== window.self) {
 export const SECTIONS = [
   ["orders", "Orders", "ti-receipt-2", "View orders and update status", () => import("./pages/orders.js")],
   ["products", "Products", "ti-package", "Products, prices and stock", () => import("./pages/products.js")],
+  ["vendors", "Vendors", "ti-building-store", "Third-party vendors, payments and report", () => import("./pages/vendors.js")],
   ["outofstock", "Out of stock", "ti-package-off", "Products that are out of stock", () => import("./pages/outofstock.js")],
   ["categories", "Category", "ti-category", "Categories and their photos", () => import("./pages/categories.js")],
   ["banners", "Banners", "ti-photo", "Home page banners", () => import("./pages/banners.js")],
@@ -39,7 +40,7 @@ export const SECTIONS = [
 // How the left menu is grouped (section keys from SECTIONS).
 const GROUPS = [
   ["Sell", ["orders", "customers", "users", "delivery", "feedback"]],
-  ["Catalog", ["products", "outofstock", "categories", "banners", "coupons"]],
+  ["Catalog", ["products", "vendors", "outofstock", "categories", "banners", "coupons"]],
   ["Store", ["fees", "orderlimit", "areas", "appupdate"]],
   ["Marketing", ["offers", "reports"]]
 ];
