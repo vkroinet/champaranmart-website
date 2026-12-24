@@ -598,6 +598,12 @@ onAuthStateChanged(auth, async (user) => {
   if (profile.role !== "customer") { try { await signOut(auth); } finally { location.replace("/login/"); } return; }
   started = true;
   S.profile = profile;
+  // Came from a shared product link (/p/) and had to log in first: open that product now.
+  try {
+    const wanted = sessionStorage.getItem("openProduct");
+    sessionStorage.removeItem("openProduct");
+    if (wanted && !location.hash) location.hash = "#/p/" + encodeURIComponent(wanted);
+  } catch (e) { /* storage blocked: just show Home */ }
   paintUser();
   startListening(user.uid);
   render();
