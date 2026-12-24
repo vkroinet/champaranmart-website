@@ -1,5 +1,5 @@
-import { db, functions, collection, onSnapshot, query, where, getDocs, doc, updateDoc, httpsCallable } from "../fb.js";
-import { $, esc, money, fmtDate, modal, confirmBox, toast, errMsg, waLink } from "../ui.js";
+import { db, functions, storage, storageRef, uploadBytes, getDownloadURL, collection, onSnapshot, query, where, getDocs, doc, updateDoc, writeBatch, httpsCallable } from "../fb.js";
+import { $, esc, money, fmtDate, modal, confirmBox, toast, errMsg, waLink, shrinkImage } from "../ui.js";
 import { isUnpaidOnline } from "./dashboard.js";
 
 // The same list as "Users" in the app (Admin > Users): every customer account with its contact details, an admin-only
@@ -277,6 +277,7 @@ export function render(view) {
           </div>
           <div class="uact">
             ${SHOW_FREE_DELIVERY ? `<label class="chk" style="margin:0 12px 0 0"><span class="sw"><input type="checkbox" data-free="${esc(u.id)}" ${u.freeDelivery === true ? "checked" : ""}><span></span></span>Free delivery</label>` : ""}
+            <button class="btn ghost sm" type="button" data-edit="${esc(u.id)}"><i class="ti ti-edit"></i> Edit</button>
             <button class="btn ghost sm" type="button" data-history="${esc(u.id)}"><i class="ti ti-history"></i> History</button>
             ${st === "ready" ? `<button class="btn ghost sm" type="button" data-remind="${esc(u.id)}"><i class="ti ti-bell-ringing"></i> Remind</button>` : ""}
             <button class="btn ghost sm" type="button" data-del="${esc(u.id)}" style="color:var(--err)"><i class="ti ti-trash"></i> Delete</button>
@@ -382,6 +383,131 @@ export function render(view) {
     }
   }
 
+  // Edit customer: the same fields as the app. The mobile number is the login, so it is shown but never changed.
+  async function showEdit(uid) {
+    const u = find(uid);
+    if (!u) return;
+    const m = modal({ title: "Edit customer" });
+    m.body.innerHTML = `<div class="loading">Loading…</div>`;
+    m.footer.innerHTML = `<button class="btn ghost" type="button" id="ecancel">Cancel</button><button class="btn" type="button" id="esave" disabled>Save changes</button>`;
+    $("#ecancel", m.footer).onclick = m.close;
+
+    let villages = [];
+    let addresses = null; // null = could not be read, so no address is written
+    try {
+      const snap = await getDocs(collection(db, "villages"));
+      villages = snap.docs
+        .map((d) => ({ ...d.data(), id: d.id }))
+        .filter((v) => v.active !== false && String(v.name || "").trim())
+        .sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    } catch (e) { /* the village stays as it is */ }
+    try {
+      const snap = await getDocs(collection(db, "users", uid, "addresses"));
+      addresses = snap.docs.map((d) => ({ ...d.data(), id: d.id })).sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
+    } catch (e) { /* shown below */ }
+    const current = addresses ? addresses.find((a) => a.selected) || addresses[0] || null : null;
+    const oldLine = String((current && current.line1) || "").trim();
+    const listed = villages.some((v) => v.id === u.villageId);
+    const photo = /^https:/.test(String(u.photoUrl || "")) ? u.photoUrl : "";
+    const img = (src) => `<img src="${esc(src)}" alt="" style="width:100%;height:100%;object-fit:cover">`;
+
+    m.body.innerHTML = `
+      <div class="field" style="display:flex;align-items:center;gap:12px">
+        <div class="uav" id="eav" style="width:64px;height:64px;overflow:hidden">${photo ? img(photo) : esc(String(u.name || "?").trim().charAt(0).toUpperCase() || "?")}</div>
+        <input type="file" accept="image/*" id="ephoto" aria-label="Change photo">
+      </div>
+      <div class="field"><label class="f" for="ename">Full name</label><input class="in" id="ename" maxlength="60" value="${esc(u.name || "")}" style="width:100%"></div>
+      <div class="field"><label class="f" for="ephone">Mobile number (login)</label><input class="in" id="ephone" value="${esc(u.phone || "")}" disabled style="width:100%"></div>
+      <div class="field"><label class="f" for="eemail">Email (optional)</label><input class="in" id="eemail" type="email" maxlength="80" value="${esc(u.email || "")}" style="width:100%"></div>
+      <div class="field"><label class="f" for="evillage">Village</label><select class="in" id="evillage" style="width:100%">
+        ${listed ? "" : `<option value="" selected>${esc(u.village || "Select village")}</option>`}
+        ${villages.map((v) => `<option value="${esc(v.id)}"${v.id === u.villageId ? " selected" : ""}>${esc(v.name)}</option>`).join("")}
+      </select></div>
+      <div class="field"><label class="f" for="eaddr">Delivery address${current && current.label ? ` (${esc(current.label)})` : ""}</label>
+        <textarea class="in" id="eaddr" rows="3" maxlength="200" style="width:100%"${addresses ? "" : " disabled"}>${esc(oldLine)}</textarea>
+        <p class="hint">${addresses ? "New orders go to this address. The map location stays the same." : "The delivery address could not be loaded, so it will not be changed."}</p></div>
+      <div id="eerr" role="alert" style="color:var(--err);font-size:13px;min-height:18px"></div>`;
+
+    let picked = null;
+    let preview = "";
+    const fail = (msg) => ($("#eerr", m.body).textContent = msg);
+    $("#ephoto", m.body).onchange = (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (!/^image\//.test(file.type) || file.size > 15 * 1024 * 1024) return fail("Please choose a photo (up to 15 MB).");
+      picked = file;
+      if (preview) URL.revokeObjectURL(preview);
+      preview = URL.createObjectURL(file);
+      $("#eav", m.body).innerHTML = img(preview);
+      fail("");
+    };
+
+    const save = $("#esave", m.footer);
+    save.disabled = false;
+    save.onclick = async () => {
+      fail("");
+      const name = $("#ename", m.body).value.trim().replace(/\s+/g, " ");
+      const email = $("#eemail", m.body).value.trim().toLowerCase();
+      const villageId = $("#evillage", m.body).value;
+      const line = $("#eaddr", m.body).value.trim();
+      const emailChanged = email !== String(u.email || "").trim().toLowerCase();
+      const lineChanged = !!addresses && line !== oldLine;
+      if (!name) return fail("Please enter the customer's name.");
+      if (emailChanged && email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Please enter a valid email address.");
+      if (lineChanged && !line) return fail("Please enter the delivery address.");
+      if (lineChanged && line.length < 5) return fail("Please write the complete delivery address.");
+
+      const upd = { name };
+      if (emailChanged) upd.email = email;
+      const village = villages.find((v) => v.id === villageId);
+      if (village && village.id !== u.villageId) {
+        upd.villageId = village.id;
+        upd.village = village.name;
+      }
+
+      save.disabled = true;
+      save.textContent = "Saving…";
+      try {
+        if (emailChanged && email) {
+          const same = await getDocs(query(collection(db, "users"), where("email", "==", email)));
+          if (same.docs.some((d) => d.id !== uid)) throw new Error("This email is already used by another customer.");
+        }
+        if (picked) {
+          const blob = await shrinkImage(picked, 720);
+          const file = storageRef(storage, `users/${uid}/profile_${Date.now()}.${blob.type === "image/png" ? "png" : "jpg"}`);
+          await uploadBytes(file, blob, { contentType: blob.type || "image/jpeg" });
+          upd.photoUrl = await getDownloadURL(file);
+        }
+        const batch = writeBatch(db);
+        // The address follows a new name only when it was written for the customer themselves.
+        const renameReceiver = current && current.forSelf !== false && current.contactName === u.name && name !== u.name;
+        if (lineChanged || renameReceiver) {
+          const col = collection(db, "users", uid, "addresses");
+          const ref = current ? doc(col, current.id) : doc(col);
+          addresses.filter((a) => a.id !== ref.id && a.selected).forEach((a) => batch.update(doc(col, a.id), { selected: false }));
+          if (current) {
+            batch.update(ref, { ...(lineChanged ? { line1: line } : {}), ...(renameReceiver ? { contactName: name } : {}), selected: true });
+          } else {
+            batch.set(ref, {
+              id: ref.id, label: "Home", line1: line, area: "", city: "", pincode: "", lat: 0, lng: 0,
+              selected: true, forSelf: true, contactName: name, contactPhone: u.phone || "", createdAt: Date.now()
+            });
+          }
+          if (lineChanged) upd["address.line1"] = line; // the copy shown on this list
+        }
+        batch.update(doc(db, "users", uid), upd);
+        await batch.commit();
+        if (preview) URL.revokeObjectURL(preview);
+        toast("Customer updated");
+        m.close();
+      } catch (err) {
+        save.disabled = false;
+        save.textContent = "Save changes";
+        fail(err && err.code ? errMsg(err) : (err && err.message) || "Could not save. Please try again.");
+      }
+    };
+  }
+
   async function deleteUser(uid, btn) {
     const u = find(uid) || {};
     const name = u.name || "this customer";
@@ -430,6 +556,8 @@ export function render(view) {
       filter = chip.dataset.filter;
       return draw();
     }
+    const ed = e.target.closest("[data-edit]");
+    if (ed) return showEdit(ed.dataset.edit);
     const h = e.target.closest("[data-history]");
     if (h) return showHistory(h.dataset.history);
     const r = e.target.closest("[data-remind]");
