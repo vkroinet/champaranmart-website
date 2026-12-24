@@ -56,7 +56,7 @@ function qrTag(o) {
   if (paidViaQr(o)) return ["Paid via QR", "#1F7A3D", "#E6F5EA"];
   if (!isQrOrder(o) || o.paymentStatus === "paid") return null;
   if (Number(o.qrClaimedAt) > 0) return ["QR: customer says paid", "#1D4ED8", "#E8F0FE"];
-  return ["QR: unpaid", "#B7791F", "#FFF4DB"];
+  return ["QR: payment baaki", "#B7791F", "#FFF4DB"];
 }
 
 // ---- Taking one item out of an order ("Item nahi hai") --------------------------------------------------------
