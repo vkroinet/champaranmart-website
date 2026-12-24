@@ -1,6 +1,7 @@
 // Champaran Mart website: the customer's profile. Details (name, email, village), saved addresses (the same ones the app and the
 // checkout use) and "Account privacy" (delete the account, through the same server function the app calls).
-import { auth, db, functions, httpsCallable, signOut, doc, setDoc, updateDoc, deleteDoc, collection, writeBatch } from "/admin/js/fb.js";
+import { auth, db, functions, storage, storageRef, uploadBytes, getDownloadURL, httpsCallable, signOut, doc, setDoc, updateDoc, deleteDoc, collection, writeBatch } from "/admin/js/fb.js";
+import { shrinkImage } from "/admin/js/ui.js";
 
 let X = null; // shared things from shop.js: { S, $, esc, toast, showDialog }
 const P = { edit: null, aform: null, delArm: "", vbusy: false, understand: false, confirm: false, busy: false, done: false, err: "" };
@@ -12,6 +13,14 @@ const activeVillages = () => X.S.villages.filter((v) => v.active !== false && St
 const addressesSorted = () => X.S.addresses.slice();
 const prettyPhone = (p) => { const d = String(p || "").replace(/\D/g, "").slice(-10); return d.length === 10 ? `+91 ${d.slice(0, 5)} ${d.slice(5)}` : String(p || ""); };
 
+// The round picture: the profile photo if there is one (only a web link is ever used), else the initials.
+function avatar(src, ini, size) {
+  const esc = X.esc;
+  const ok = /^(https:|blob:)/.test(String(src || ""));
+  return `<span class="mav" style="width:${size}px;height:${size}px;overflow:hidden">${ok ? `<img src="${esc(src)}" alt="" style="width:100%;height:100%;object-fit:cover">` : esc(ini)}</span>`;
+}
+const initials = (name) => (String(name || "").trim().split(/\s+/).map((w) => w.charAt(0)).join("").slice(0, 2) || "U").toUpperCase();
+
 // ---- rendering ---------------------------------------------------------------------------------------------------------
 function detailsCard() {
   const S = X.S, esc = X.esc, p = S.profile || {};
@@ -19,6 +28,8 @@ function detailsCard() {
     const f = P.edit, vs = activeVillages();
     const cur = vs.some((v) => v.id === f.villageId);
     return `<section class="ckc"><h2>Edit details</h2><div class="afrm">
+      <div style="display:flex;align-items:center;gap:12px">${avatar(f.preview || p.photoUrl, initials(f.name), 64)}
+        <label class="lnk" style="cursor:pointer">Change photo<input type="file" accept="image/*" data-pf-photo hidden></label></div>
       <label class="fld">Full name<input data-pf-e="name" value="${esc(f.name)}" maxlength="60" autocomplete="name"></label>
       <label class="fld">Mobile number<input value="${esc(prettyPhone(p.phone))}" disabled></label>
       <p class="mut" style="margin:-4px 0 0">Your mobile number is your login, so it cannot be changed here.</p>
@@ -30,8 +41,7 @@ function detailsCard() {
       <div class="brow"><button type="button" class="ghost" data-pf-ecancel>Cancel</button><button type="button" class="go" data-pf-esave ${f.busy ? "disabled" : ""}>${f.busy ? "Saving..." : "Save changes"}</button></div></div></section>`;
   }
   const name = String(p.name || "").trim() || "Customer";
-  const ini = (name.split(/\s+/).map((w) => w.charAt(0)).join("").slice(0, 2) || "U").toUpperCase();
-  return `<section class="ckc mpart"><span class="mav" style="width:48px;height:48px">${esc(ini)}</span>
+  return `<section class="ckc mpart">${avatar(p.photoUrl, initials(name), 48)}
     <div class="ot"><b>${esc(name)}</b><span>${esc(prettyPhone(p.phone))}${p.village ? " &middot; " + esc(p.village) : ""}</span>${p.email ? `<small>${esc(p.email)}</small>` : ""}</div>
     <button type="button" class="lnk" data-pf-edit>Edit</button></section>`;
 }
@@ -103,7 +113,7 @@ export function refresh() {
 // ---- actions -----------------------------------------------------------------------------------------------------------
 async function saveDetails() {
   const f = P.edit; if (!f || f.busy) return;
-  const name = f.name.trim().replace(/\s+/g, " "), email = f.email.trim();
+  const name = f.name.trim().replace(/\s+/g, " "), email = f.email.trim().toLowerCase(); // login by email looks it up in small letters
   f.err = "";
   if (!name) f.err = "Please enter your name.";
   else if (email && !EMAIL.test(email)) f.err = "Please enter a valid email address.";
@@ -116,6 +126,13 @@ async function saveDetails() {
   }
   f.busy = true; show();
   try {
+    if (f.photo) {
+      const blob = await shrinkImage(f.photo, 720);
+      const path = `users/${auth.currentUser.uid}/profile_${Date.now()}.${blob.type === "image/png" ? "png" : "jpg"}`;
+      const file = storageRef(storage, path);
+      await uploadBytes(file, blob, { contentType: blob.type || "image/jpeg" });
+      upd.photoUrl = await getDownloadURL(file);
+    }
     await updateDoc(doc(db, "users", auth.currentUser.uid), upd);
     P.edit = null; X.S.profile = { ...p, ...upd }; show(); X.toast("Your details are saved.");
   } catch (e) { f.busy = false; f.err = "Could not save. Please check your internet and try again."; show(); }
@@ -201,6 +218,12 @@ export function initProfile(ctx) {
   main.addEventListener("change", (e) => {
     const t = e.target; if (!routeName() || !t.dataset) return;
     if (t.dataset.pfE === "villageId" && P.edit) P.edit.villageId = t.value;
+    if (t.hasAttribute("data-pf-photo") && P.edit && t.files && t.files[0]) {
+      const picked = t.files[0];
+      if (!/^image\//.test(picked.type) || picked.size > 15 * 1024 * 1024) { P.edit.err = "Please choose a photo (up to 15 MB)."; show(); return; }
+      if (P.edit.preview) URL.revokeObjectURL(P.edit.preview);
+      P.edit.photo = picked; P.edit.preview = URL.createObjectURL(picked); P.edit.err = ""; show(); return;
+    }
     if (t.hasAttribute("data-pf-und")) { P.understand = t.checked; if (!t.checked) P.confirm = false; show(); }
   });
   window.addEventListener("hashchange", () => { P.edit = null; P.aform = null; P.delArm = ""; P.confirm = false; P.err = ""; if (routeName() !== "privacy") P.understand = false; });
