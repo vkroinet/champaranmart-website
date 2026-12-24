@@ -1,1 +1,16 @@
-[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"com.champaranmart.app","sha256_cert_fingerprints":["B3:65:91:9B:52:A0:E5:F0:74:B4:C4:D6:2B:DE:13:82:1B:67:CF:C4:4E:31:4C:90:6B:C6:17:4C:6B:2C:72:1D"]}}]
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.champaranmart.app",
+      "sha256_cert_fingerprints": [
+        "B3:65:91:9B:52:A0:E5:F0:74:B4:C4:D6:2B:DE:13:82:1B:67:CF:C4:4E:31:4C:90:6B:C6:17:4C:6B:2C:72:1D",
+        "D9:5B:0D:13:11:BB:25:43:08:21:D8:A1:97:06:07:69:5D:F9:2D:06:EB:46:B4:8C:AC:D0:2C:39:30:C3:01:53",
+        "F6:5C:14:98:40:57:6E:E3:E6:E4:BF:48:89:60:C8:9B:70:B1:6B:95:9E:0F:76:96:EE:5D:AA:EB:4F:71:87:4B"
+      ]
+    }
+  }
+]
