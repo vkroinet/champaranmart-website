@@ -73,7 +73,7 @@ section.blk{margin-top:22px}
 .cat.on .ci{border-color:var(--brand)}
 .cat span{line-height:1.25;overflow-wrap:anywhere}
 .cat .ci svg{width:30px;height:30px}
-/* Home: every category in view, wrapped into rows like the app. */
+/* After "View more": every category in view, wrapped into rows. */
 .cats.grid-all{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:14px 8px;overflow:visible;align-items:start}
 .cats.grid-all .cat{min-width:0;max-width:none;font-size:12px}
 @media (max-width:480px){.cats.grid-all{grid-template-columns:repeat(auto-fill,minmax(70px,1fr))}}

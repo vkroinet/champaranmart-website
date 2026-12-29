@@ -20,7 +20,7 @@ const S = {
   cart: [], cartMap: new Map(), fees: { ...FEE_DEFAULTS }, limit: 0,
   view: { type: "home" }, loaded: { p: false, c: false, b: false, v: false, a: false },
   villages: [], service: null, addresses: [],
-  pv: { id: "", vi: 0, img: 0 }, scrollBefore: 0, cameFromApp: false, drawer: false, picker: ""
+  pv: { id: "", vi: 0, img: 0 }, scrollBefore: 0, cameFromApp: false, drawer: false, picker: "", catsOpen: false
 };
 
 // ---- stock / price helpers (same rules as the app) ---------------------------------------------------------------------
@@ -248,13 +248,14 @@ const bannersOf = (placement) => S.banners
 const liveCats = () => S.cats.filter((c) => c.active !== false)
   .sort((a, b) => ((a.order || 0) - (b.order || 0)) || String(a.id).localeCompare(String(b.id)));
 const ALL_CATS = "__all"; // the "All" tile: every product
-/** The category tiles with "All" first: a grid with everything in view on Home, one sliding row above a category's products. */
-function catsRow(selected, asGrid) {
+/** The category tiles with "All" first: one sliding row, or (after "View more") every category wrapped into rows. */
+function catsRow(selected) {
   const cats = liveCats();
   if (!cats.length) return "";
   const tile = (id, name, pic) => `<button type="button" class="cat${id === selected ? " on" : ""}" data-cat="${esc(id)}"><div class="ci">${pic}</div><span>${esc(name)}</span></button>`;
   const allPic = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>`;
-  return `<section class="blk"><div class="sh"><h2>Category</h2></div><div class="cats${asGrid ? " grid-all" : ""}">${tile(ALL_CATS, "All", allPic)}${cats.map((c) => {
+  const open = S.catsOpen;
+  return `<section class="blk"><div class="sh"><h2>Category</h2><button type="button" data-cats aria-expanded="${open}">${open ? "View less" : "View more"}</button></div><div class="cats${open ? " grid-all" : ""}">${tile(ALL_CATS, "All", allPic)}${cats.map((c) => {
     const img = safeUrl(c.imageUrl);
     return tile(c.id, c.name, img ? `<img src="${esc(img)}" alt="" loading="lazy" decoding="async">` : esc(String(c.name || "?").charAt(0).toUpperCase()));
   }).join("")}</div></section>`;
@@ -369,7 +370,7 @@ function render() {
     const best = active.filter((p) => p.bestSeller);
     const hot = active.filter((p) => p.hotDeal);
     const flame = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .2 1.3.8 2 1.6 2.3C10.3 8 11 5.5 12 3z"/></svg>`;
-    html = bannerBlock(bannersOf("hero")) + stripBlock() + catsRow("", true) +
+    html = bannerBlock(bannersOf("hero")) + stripBlock() + catsRow("") +
       section("Everyday Essentials", ess, "", active.length > ess.length ? "all" : "") +
       couponsBlock() +
       section("Best Selling", best.slice().sort(byOrder).slice(0, HOME_ROW_LIMIT), "", best.length > HOME_ROW_LIMIT ? "best" : "") +
@@ -488,7 +489,7 @@ document.addEventListener("error", (e) => {
 }, true);
 
 const leaveProduct = () => { if (routeId() || ckRoute() || orRoute() || prRoute()) history.replaceState(null, "", location.pathname + location.search); };
-function go(view) { leaveProduct(); S.view = view; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+function go(view) { leaveProduct(); S.view = view; S.catsOpen = false; render(); window.scrollTo({ top: 0, behavior: "smooth" }); }
 const clearSearch = () => { $("q").value = ""; $("searchbox").classList.remove("has"); };
 
 document.addEventListener("click", (e) => {
@@ -529,6 +530,7 @@ document.addEventListener("click", (e) => {
   }
   if (hit("[data-back]")) { if (S.cameFromApp && history.length > 1) history.back(); else { location.hash = ""; } return; }
   if (hit("[data-checkout]")) { S.scrollBefore = window.scrollY; closeDrawer(); location.hash = "#/checkout"; return; }
+  if (hit("[data-cats]")) { S.catsOpen = !S.catsOpen; render(); return; }
   if ((el = hit("[data-cat]"))) { clearSearch(); if (S.drawer) closeDrawer(); return go({ type: "cat", id: el.dataset.cat }); }
   if ((el = hit("[data-all]"))) return go({ type: el.dataset.all });
   if (hit("[data-home]")) { clearSearch(); return go({ type: "home" }); }
