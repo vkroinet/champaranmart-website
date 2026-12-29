@@ -244,14 +244,19 @@ function bannerBlock(list, cls) {
 const bannersOf = (placement) => S.banners
   .filter((b) => b.active !== false && (b.placement || "hero") === placement)
   .sort((a, b) => ((a.order || 0) - (b.order || 0)) || String(a.id).localeCompare(String(b.id)));
-const mainCats = () => S.cats.filter((c) => c.active !== false && (c.parentCategory || "MAIN") === "MAIN")
+// Every category that is switched on, whatever group it is in (the same list the app shows).
+const liveCats = () => S.cats.filter((c) => c.active !== false)
   .sort((a, b) => ((a.order || 0) - (b.order || 0)) || String(a.id).localeCompare(String(b.id)));
-function catsRow(selected) {
-  const cats = mainCats();
+const ALL_CATS = "__all"; // the "All" tile: every product
+/** The category tiles with "All" first: a grid with everything in view on Home, one sliding row above a category's products. */
+function catsRow(selected, asGrid) {
+  const cats = liveCats();
   if (!cats.length) return "";
-  return `<section class="blk"><div class="sh"><h2>Category</h2></div><div class="cats">${cats.map((c) => {
+  const tile = (id, name, pic) => `<button type="button" class="cat${id === selected ? " on" : ""}" data-cat="${esc(id)}"><div class="ci">${pic}</div><span>${esc(name)}</span></button>`;
+  const allPic = `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13" y="13" width="8" height="8" rx="2"/></svg>`;
+  return `<section class="blk"><div class="sh"><h2>Category</h2></div><div class="cats${asGrid ? " grid-all" : ""}">${tile(ALL_CATS, "All", allPic)}${cats.map((c) => {
     const img = safeUrl(c.imageUrl);
-    return `<button type="button" class="cat${c.id === selected ? " on" : ""}" data-cat="${esc(c.id)}"><div class="ci">${img ? `<img src="${esc(img)}" alt="" loading="lazy" decoding="async">` : esc(String(c.name || "?").charAt(0).toUpperCase())}</div><span>${esc(c.name)}</span></button>`;
+    return tile(c.id, c.name, img ? `<img src="${esc(img)}" alt="" loading="lazy" decoding="async">` : esc(String(c.name || "?").charAt(0).toUpperCase()));
   }).join("")}</div></section>`;
 }
 function couponsBlock() {
@@ -348,11 +353,12 @@ function render() {
     html = `<button class="back" type="button" data-home="1">&larr; Back to home</button>
       <section class="blk"><div class="sh"><h2>Results for &ldquo;${esc(v.q)}&rdquo;</h2></div>${found.length ? grid(found) : `<div class="empty">No products found. Try another word.</div>`}</section>`;
   } else if (v.type === "cat") {
+    const all = v.id === ALL_CATS;
     const cat = S.cats.find((c) => c.id === v.id);
-    const list = active.filter((p) => inCategory(p, v.id));
+    const list = all ? active : active.filter((p) => inCategory(p, v.id));
     html = `<button class="back" type="button" data-home="1">&larr; Back to home</button>
       ${catsRow(v.id)}
-      <section class="blk"><div class="sh"><h2>${esc(cat ? cat.name : "Products")}</h2></div>${list.length ? grid(list) : `<div class="empty">No products in this category right now.</div>`}</section>`;
+      <section class="blk"><div class="sh"><h2>${esc(all ? "All products" : cat ? cat.name : "Products")}</h2></div>${list.length ? grid(list) : `<div class="empty">No products in this category right now.</div>`}</section>`;
   } else if (v.type === "hot" || v.type === "best" || v.type === "all") {
     const list = v.type === "hot" ? active.filter((p) => p.hotDeal) : v.type === "best" ? active.filter((p) => p.bestSeller) : active;
     const title = v.type === "hot" ? "Hot Deals" : v.type === "best" ? "Best Selling" : "Everyday Essentials";
@@ -363,7 +369,7 @@ function render() {
     const best = active.filter((p) => p.bestSeller);
     const hot = active.filter((p) => p.hotDeal);
     const flame = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--brand)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 .2 1.3.8 2 1.6 2.3C10.3 8 11 5.5 12 3z"/></svg>`;
-    html = bannerBlock(bannersOf("hero")) + stripBlock() + catsRow("") +
+    html = bannerBlock(bannersOf("hero")) + stripBlock() + catsRow("", true) +
       section("Everyday Essentials", ess, "", active.length > ess.length ? "all" : "") +
       couponsBlock() +
       section("Best Selling", best.slice().sort(byOrder).slice(0, HOME_ROW_LIMIT), "", best.length > HOME_ROW_LIMIT ? "best" : "") +
@@ -371,7 +377,18 @@ function render() {
       bannerBlock(bannersOf("secondary"), "second");
     if (!active.length && S.loaded.p) html += `<div class="empty">Products are being added. Please check back soon.</div>`;
   }
+  const slidTo = main.querySelector(".cats:not(.grid-all)")?.scrollLeft || 0;
   main.innerHTML = html;
+  // The sliding category row is drawn afresh each time: keep where it was, and bring the chosen category into view.
+  const row = main.querySelector(".cats:not(.grid-all)");
+  if (row) {
+    row.scrollLeft = slidTo;
+    const chosen = row.querySelector(".cat.on");
+    if (chosen) {
+      const r = row.getBoundingClientRect(), c = chosen.getBoundingClientRect();
+      if (c.left < r.left || c.right > r.right) row.scrollLeft += c.left - r.left - (r.width - c.width) / 2;
+    }
+  }
   main.querySelectorAll(".banner").forEach((el) => {
     const n = Number(el.dataset.count) || 0; if (n < 2) return;
     let cur = 0;
